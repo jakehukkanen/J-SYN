@@ -194,6 +194,7 @@ jobs:
             libjack-jackd2-dev \
             libgl1-mesa-dev \
             libgl1-mesa-dri \
+            libglx-mesa0 \
             libwayland-dev \
             libx11-dev \
             libx11-xcb-dev \
@@ -275,12 +276,14 @@ jobs:
             --exclude '^state-reproducibility-' \
             target/bundled/j-syn.clap
 
-      - name: Validate J-SYN.vst3 with pluginval (strictness 8)
+      - name: Validate J-SYN.vst3 with pluginval (strictness 8, GUI enabled)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          xvfb-run -a ~/.j-syn-ci-tools/pluginval-bin \
+          xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" \
+            ~/.j-syn-ci-tools/pluginval-bin \
             --validate-in-process \
             --strictness-level 8 \
-            --skip-gui-tests \
             target/bundled/j-syn.vst3
 
       - name: Bundle & validate standalone FX CLAP plugins (main / FX changes)
