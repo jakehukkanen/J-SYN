@@ -9,6 +9,10 @@ description = "J-OTT: Standalone zero-allocation 3-band upwards/downwards compre
 [lib]
 crate-type = ["cdylib", "lib"]
 
+[features]
+default = []
+ui-inspector = ["j-syn-ui/ui-inspector"]
+
 [dependencies]
 j-syn-dsp = { path = "../../j-syn-dsp" }
 j-syn-ui = { path = "../../j-syn-ui" }

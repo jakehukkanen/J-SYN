@@ -3,6 +3,8 @@
 
 pub mod controls;
 pub mod fx_units;
+#[cfg(feature = "ui-inspector")]
+pub mod inspector;
 pub mod preview;
 pub mod scopes;
 pub mod shell;

@@ -38,6 +38,8 @@ mod fx_rack;
 mod fx_scopes;
 mod header_bar;
 mod insert_panel;
+#[cfg(feature = "ui-inspector")]
+mod inspector_bridge;
 mod macros_tab;
 mod matrix_tab;
 mod mod_bar;
@@ -799,6 +801,34 @@ pub fn build_j_syn_ui(
     initial_scale_pct: u32,
     persist_settings: bool,
 ) {
+    build_j_syn_ui_inner(
+        cx,
+        params,
+        gui_context,
+        bank,
+        telemetry,
+        fx_swap_queue,
+        initial_theme,
+        initial_scale_pct,
+        persist_settings,
+        #[cfg(feature = "ui-inspector")]
+        Arc::new(std::sync::atomic::AtomicU32::new(0)),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_j_syn_ui_inner(
+    cx: &mut Context,
+    params: Arc<JSynPluginParams>,
+    gui_context: Arc<dyn GuiContext>,
+    bank: Arc<WavetableBank>,
+    telemetry: Arc<ModUiTelemetry>,
+    fx_swap_queue: Arc<FxEngineSwapQueue>,
+    initial_theme: theme::ThemePalette,
+    initial_scale_pct: u32,
+    persist_settings: bool,
+    #[cfg(feature = "ui-inspector")] parent_window_id: Arc<std::sync::atomic::AtomicU32>,
+) {
     let initial_cfg = crate::presets::JSynConfig::load();
 
     let mut shell = UiShellState::new(initial_theme, initial_scale_pct);
@@ -817,7 +847,10 @@ pub fn build_j_syn_ui(
     }
     shell.install(cx);
 
-    let mod_ui = Arc::new(ModUiState::new(params.clone(), telemetry, fx_swap_queue));
+    let mod_ui = ModUiState::new(params.clone(), telemetry, fx_swap_queue);
+    #[cfg(feature = "ui-inspector")]
+    let mod_ui = mod_ui.with_parent_window_id(parent_window_id);
+    let mod_ui = Arc::new(mod_ui);
     let initial_macro_names = params
         .macro_names
         .lock()
@@ -964,11 +997,16 @@ pub(crate) fn create(
     telemetry: Arc<ModUiTelemetry>,
     fx_swap_queue: Arc<FxEngineSwapQueue>,
 ) -> Option<Box<dyn Editor>> {
-    create_vizia_editor(editor_state, ViziaTheming::Builtin, move |cx, gui_context| {
+    #[cfg(feature = "ui-inspector")]
+    let parent_window_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    #[cfg(feature = "ui-inspector")]
+    let parent_window_id_ui = parent_window_id.clone();
+
+    let editor = create_vizia_editor(editor_state, ViziaTheming::Builtin, move |cx, gui_context| {
         let initial_cfg = crate::presets::JSynConfig::load();
         let initial_scale_pct = initial_cfg.ui_scale.clamp(85, 200);
         let initial_theme = theme::find_theme_by_name(&initial_cfg.theme);
-        build_j_syn_ui(
+        build_j_syn_ui_inner(
             cx,
             params.clone(),
             gui_context,
@@ -978,7 +1016,14 @@ pub(crate) fn create(
             initial_theme,
             initial_scale_pct,
             true,
+            #[cfg(feature = "ui-inspector")]
+            parent_window_id_ui.clone(),
         );
-    })
+    });
+
+    #[cfg(feature = "ui-inspector")]
+    let editor = j_syn_ui::inspector::wrap_editor(editor, parent_window_id);
+
+    editor
 }
 

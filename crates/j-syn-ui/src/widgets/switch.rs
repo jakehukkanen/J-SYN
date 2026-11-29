@@ -12,6 +12,12 @@ use crate::theme;
 /// Skeuomorphic illuminated hardware push-button / LED switch.
 pub struct LedToggleSwitch {
     param_base: ParamWidgetBase,
+    #[cfg(feature = "ui-inspector")]
+    param_ptr: nih_plug::prelude::ParamPtr,
+    #[cfg(feature = "ui-inspector")]
+    off_label: &'static str,
+    #[cfg(feature = "ui-inspector")]
+    on_label: &'static str,
     centered_led: bool,
     hovered: bool,
     on_cmd_click: Option<Box<dyn Fn(&mut EventContext) + Send + Sync>>,
@@ -49,8 +55,16 @@ impl LedToggleSwitch {
     {
         let text_params = params.clone();
         let centered_led = off_label.is_empty() && on_label.is_empty();
+        #[cfg(feature = "ui-inspector")]
+        let param_ptr = params.map(move |p| params_to_param(p).as_ptr()).get(cx);
         Self {
             param_base: ParamWidgetBase::new(cx, params.clone(), params_to_param),
+            #[cfg(feature = "ui-inspector")]
+            param_ptr,
+            #[cfg(feature = "ui-inspector")]
+            off_label,
+            #[cfg(feature = "ui-inspector")]
+            on_label,
             centered_led,
             hovered: false,
             on_cmd_click: None,
@@ -94,6 +108,21 @@ impl LedToggleSwitch {
             params_to_param,
             |param| param.modulated_normalized_value() >= 0.5,
         ))
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_param_ptr(&self) -> nih_plug::prelude::ParamPtr {
+        self.param_ptr
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn inspector_text(&self) -> String {
+        if self.param_base.modulated_normalized_value() >= 0.5 {
+            self.on_label.to_string()
+        } else {
+            self.off_label.to_string()
+        }
     }
 
     fn toggle(&self, cx: &mut EventContext) {

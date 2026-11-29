@@ -6,10 +6,15 @@ license.workspace = true
 authors.workspace = true
 description = "Shared Vizia / femtovg UI kit, design tokens, themes, scopes, and FX Unit views for J-SYN plugins"
 
+[features]
+default = []
+ui-inspector = ["dep:pluginchamber-inspector-protocol"]
+
 [dependencies]
 j-syn-dsp = { path = "../j-syn-dsp" }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 nih_plug_vizia = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+pluginchamber-inspector-protocol = { git = "https://github.com/jakehukkanen/pluginchamber.git", optional = true }
 glow = "0.12"
 libc = "0.2"
 serde = { version = "1.0", features = ["derive"] }

@@ -115,6 +115,8 @@ impl View for PitchGroupModOverlay {
 /// Inline tuning pill (`OCT`, `SEMI`, `FINE`) over the oscillator's `[-48.00..=+48.00 st]` pitch param.
 pub struct PitchDragBox {
     param_base: ParamWidgetBase,
+    #[cfg(feature = "ui-inspector")]
+    param_ptr: nih_plug::prelude::ParamPtr,
     osc_pitch_idx: Option<usize>,
     part: PitchPart,
     hovered: bool,
@@ -147,8 +149,12 @@ impl PitchDragBox {
         FMap: Fn(&Params) -> &P + Copy + 'static,
     {
         let osc_pitch_idx = Some(osc_idx);
+        #[cfg(feature = "ui-inspector")]
+        let param_ptr = params.map(move |p| params_to_param(p).as_ptr()).get(cx);
         Self {
             param_base: ParamWidgetBase::new(cx, params.clone(), params_to_param),
+            #[cfg(feature = "ui-inspector")]
+            param_ptr,
             osc_pitch_idx,
             part,
             hovered: false,
@@ -193,6 +199,18 @@ impl PitchDragBox {
         })
         .class("inline-pill")
         .class("stk-pill")
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_param_ptr(&self) -> nih_plug::prelude::ParamPtr {
+        self.param_ptr
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn inspector_text(&self) -> String {
+        let st = self.param_base.modulated_normalized_value() * 96.0 - 48.0;
+        format!("{} {}", self.part.label(), self.part.value_from_st(st))
     }
 
     #[inline]

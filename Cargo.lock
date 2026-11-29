@@ -2264,6 +2264,7 @@ dependencies = [
  "j-syn-ui",
  "nih_plug",
  "nih_plug_vizia",
+ "pluginchamber-inspector-protocol",
  "rfd",
  "serde",
  "serde_json",
@@ -2291,6 +2292,7 @@ dependencies = [
  "nih_plug",
  "nih_plug_vizia",
  "objc",
+ "pluginchamber-inspector-protocol",
  "serde",
  "serde_json",
 ]
@@ -3287,6 +3289,15 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+
+[[package]]
+name = "pluginchamber-inspector-protocol"
+version = "0.1.0"
+source = "git+https://github.com/jakehukkanen/pluginchamber.git#a62f7e834c3929cc00c11b071c7c852cea8de69e"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "png"

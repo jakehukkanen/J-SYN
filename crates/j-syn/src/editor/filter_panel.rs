@@ -110,6 +110,12 @@ fn filter_preview_signature(filter: &FilterPluginParams) -> u64 {
 }
 
 impl FilterResponseScope {
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub(crate) fn inspector_filter_idx(&self) -> usize {
+        self.filter_idx
+    }
+
     pub fn new(
         cx: &mut Context,
         filter_idx: usize,
