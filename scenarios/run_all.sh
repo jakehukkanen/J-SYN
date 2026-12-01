@@ -14,6 +14,7 @@ SCENARIOS=(
     "scenarios/pr43_custom_wavetable_sync.toml"
     "scenarios/pr43_standalone_scale_sync.toml"
     "scenarios/preset_name_dirty.toml"
+    "scenarios/preset_rapid_switch_robustness.toml"
 )
 
 TMP_ROOT="$(mktemp -d)"
@@ -30,6 +31,28 @@ cat > "${PRESETS_DIR}/Test Preset.json" <<'JSON'
   "name": "Test Preset"
 }
 JSON
+
+cat > "${PRESETS_DIR}/Heavy Rack Preset.json" <<JSON
+{
+  "version": 2,
+  "name": "Heavy Rack Preset",
+  "enum_names": {
+    "wt_select_1": "Custom .WAV",
+    "fx_type_1": "OTT",
+    "fx_type_2": "Reverb",
+    "bus_b_fx_type_1": "Distortion",
+    "bus_c_fx_type_1": "Limiter"
+  },
+  "plain_params": {
+    "fx_stack_1": 2.0,
+    "fx_stack_2": 2.0,
+    "fx_p4_2": 0.35
+  },
+  "wavetable_paths": ["${WT_DIR}/test_fixture.wav", "", "", ""]
+}
+JSON
+
+printf '{ corrupt json fixture' > "${PRESETS_DIR}/Corrupt Preset.json"
 
 # Generate a deterministic 2048-sample single-cycle sawtooth WAV fixture (no binary committed to git).
 python3 - "${WT_DIR}/test_fixture.wav" <<'PY'

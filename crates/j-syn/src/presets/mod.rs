@@ -3,8 +3,10 @@
 
 mod config;
 mod migrate;
+mod wt_cache;
 
 pub use config::*;
+pub use wt_cache::{load_wavetable_cached, lookup_wavetable_cached};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,7 @@ use j_syn_dsp::{
     FxEngineSwapQueue, FxRackOrder, FxType, ModMatrixState, ModSeqStepBank, NUM_FX_BUSES,
     NUM_FX_SLOTS, Wavetable, WavetableBank,
 };
+use nih_plug::params::internals::ParamPtr;
 use nih_plug::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +25,17 @@ use self::migrate::resolve_patch_param_norm;
 use crate::{JSynPluginParams, WavetableChoice};
 
 pub const CURRENT_PATCH_VERSION: u32 = 2;
+pub const MAX_PATCH_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+pub type ParamIndex = Vec<(String, ParamPtr)>;
+
+pub fn build_param_index(params: &JSynPluginParams) -> ParamIndex {
+    params
+        .param_map()
+        .into_iter()
+        .map(|(id, ptr, _)| (id, ptr))
+        .collect()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -120,7 +134,12 @@ pub fn resolve_wavetable_path(path_str: &str) -> Option<PathBuf> {
     resolve_wavetable_path_in_dir(path_str, cfg.wavetables_dir.as_deref())
 }
 
-fn resolve_wavetable_path_in_dir(path_str: &str, wavetables_dir: Option<&str>) -> Option<PathBuf> {
+/// Resolves a stored custom wavetable path using an already-scanned wavetable entry list
+/// (zero filesystem walk when falling back by filename).
+pub fn resolve_wavetable_path_with_entries(
+    path_str: &str,
+    cached_entries: &[DirectoryFileEntry],
+) -> Option<PathBuf> {
     let trimmed = path_str.trim();
     if trimmed.is_empty() {
         return None;
@@ -133,8 +152,8 @@ fn resolve_wavetable_path_in_dir(path_str: &str, wavetables_dir: Option<&str>) -
         .rsplit(['/', '\\'])
         .next()
         .filter(|s| !s.is_empty())?;
-    scan_extension(wavetables_dir, "wav")
-        .into_iter()
+    cached_entries
+        .iter()
         .find(|entry| {
             entry
                 .path
@@ -142,7 +161,20 @@ fn resolve_wavetable_path_in_dir(path_str: &str, wavetables_dir: Option<&str>) -
                 .and_then(|s| s.to_str())
                 .is_some_and(|s| s.eq_ignore_ascii_case(fname))
         })
-        .map(|entry| entry.path)
+        .map(|entry| entry.path.clone())
+}
+
+fn resolve_wavetable_path_in_dir(path_str: &str, wavetables_dir: Option<&str>) -> Option<PathBuf> {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let direct = Path::new(trimmed);
+    if direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    let entries = scan_extension(wavetables_dir, "wav");
+    resolve_wavetable_path_with_entries(trimmed, &entries)
 }
 
 /// Parses a parameter ID belonging to an FX slot (`bus 0..3`, `slot 0..30`).
@@ -184,13 +216,42 @@ fn parse_fx_type_param_coords(id: &str) -> Option<(usize, usize)> {
     }
 }
 
-/// Provisions all active FX engines off the RT thread (e.g. immediately after loading a preset).
-pub fn provision_active_fx(params: &JSynPluginParams, swap_queue: &FxEngineSwapQueue) {
+/// Provisions only FX slots that were active before or are active after a preset change,
+/// skipping `Off -> Off` slots so the wait-free swap ring isn't flooded.
+pub fn provision_changed_fx(
+    params: &JSynPluginParams,
+    swap_queue: &FxEngineSwapQueue,
+    prev_active_masks: [u32; NUM_FX_BUSES],
+) {
+    let new_active_masks = params.fx_active_masks();
     for bus in 0..NUM_FX_BUSES {
+        let dirty_mask = prev_active_masks[bus] | new_active_masks[bus];
+        if dirty_mask == 0 {
+            continue;
+        }
         for (slot_idx, slot) in params.fx_bus_slots(bus).iter().enumerate() {
+            if ((dirty_mask >> (slot_idx as u32)) & 1) == 0 {
+                continue;
+            }
             let fx_type = FxType::from(slot.fx_type.value());
             let stack = slot.stack.value().clamp(1, 4) as usize;
             swap_queue.provision_slot(bus, slot_idx, fx_type, stack);
+        }
+    }
+}
+
+/// Provisions all active FX engines off the RT thread (full scan fallback).
+pub fn provision_active_fx(params: &JSynPluginParams, swap_queue: &FxEngineSwapQueue) {
+    provision_changed_fx(params, swap_queue, [u32::MAX; NUM_FX_BUSES]);
+}
+
+#[inline]
+unsafe fn should_write_param(ptr: ParamPtr, target_norm: f32) -> bool {
+    let cur = unsafe { ptr.unmodulated_normalized_value() };
+    match ptr {
+        ParamPtr::FloatParam(_) => (cur - target_norm).abs() > 1e-6,
+        ParamPtr::BoolParam(_) | ParamPtr::IntParam(_) | ParamPtr::EnumParam(_) => {
+            cur.to_bits() != target_norm.to_bits() && (cur - target_norm).abs() > 1e-6
         }
     }
 }
@@ -259,11 +320,45 @@ impl JSynPatch {
     }
 
     pub fn load_from_file(path: &Path) -> Result<Self, String> {
+        let meta = std::fs::metadata(path)
+            .map_err(|e| format!("Failed to stat patch '{}': {e}", path.display()))?;
+        if meta.len() > MAX_PATCH_FILE_BYTES {
+            return Err(format!(
+                "Patch '{}' exceeds max size ({} bytes > {} bytes)",
+                path.display(),
+                meta.len(),
+                MAX_PATCH_FILE_BYTES
+            ));
+        }
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read patch '{}': {e}", path.display()))?;
         let trimmed = raw.trim_start_matches('\u{feff}');
         serde_json::from_str(trimmed)
             .map_err(|e| format!("Failed to parse patch '{}': {e}", path.display()))
+    }
+
+    /// Resolves any custom wavetable `.wav` paths required by this patch before committing params.
+    pub fn resolve_custom_wavetable_paths(
+        &self,
+        params: &JSynPluginParams,
+        cached_entries: &[DirectoryFileEntry],
+    ) -> [Option<PathBuf>; 4] {
+        std::array::from_fn(|osc_idx| {
+            let id = match osc_idx {
+                0 => "wt_select_1",
+                1 => "wt_select_2",
+                2 => "wt_select_3",
+                _ => "wt_select_4",
+            };
+            let ptr = params.oscs[osc_idx].wt_select.as_ptr();
+            let norm = resolve_patch_param_norm(self, id, ptr);
+            let choice = params.oscs[osc_idx].wt_select.preview_plain(norm);
+            if choice == WavetableChoice::Custom {
+                resolve_wavetable_path_with_entries(&self.wavetable_paths[osc_idx], cached_entries)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn apply(
@@ -272,19 +367,34 @@ impl JSynPatch {
         gui_context: &Arc<dyn GuiContext>,
         bank: &Arc<WavetableBank>,
     ) -> [String; 8] {
+        let param_index = build_param_index(params);
+        self.apply_with_param_index(params, gui_context, bank, &param_index, None)
+    }
+
+    pub fn apply_with_param_index(
+        &self,
+        params: &Arc<JSynPluginParams>,
+        gui_context: &Arc<dyn GuiContext>,
+        bank: &Arc<WavetableBank>,
+        param_index: &[(String, ParamPtr)],
+        preloaded_wts: Option<[Option<(PathBuf, Arc<Wavetable>)>; 4]>,
+    ) -> [String; 8] {
         let mut active_masks = [0u32; NUM_FX_BUSES];
-        for (id, ptr, _) in params.param_map() {
-            let norm = resolve_patch_param_norm(self, &id, ptr);
-            if let Some((bus, slot)) = parse_fx_type_param_coords(&id) {
+        for (id, ptr) in param_index {
+            let ptr = *ptr;
+            let norm = resolve_patch_param_norm(self, id, ptr);
+            if let Some((bus, slot)) = parse_fx_type_param_coords(id) {
                 if norm > 1e-4 {
                     active_masks[bus] |= 1u32 << (slot as u32);
                 }
             }
             // SAFETY: `ptr` belongs to `params` and is modified via `GuiContext`.
             unsafe {
-                gui_context.raw_begin_set_parameter(ptr);
-                gui_context.raw_set_parameter_normalized(ptr, norm);
-                gui_context.raw_end_set_parameter(ptr);
+                if should_write_param(ptr, norm) {
+                    gui_context.raw_begin_set_parameter(ptr);
+                    gui_context.raw_set_parameter_normalized(ptr, norm);
+                    gui_context.raw_end_set_parameter(ptr);
+                }
             }
         }
         params.mod_matrix.store_value(self.mod_matrix);
@@ -297,15 +407,24 @@ impl JSynPatch {
             *guard = self.macro_names.clone();
         }
         let mut resolved_paths: [String; 4] = Default::default();
+        let use_preloaded = preloaded_wts.is_some();
+        let mut preloaded = preloaded_wts.unwrap_or([None, None, None, None]);
         for osc_idx in 0..4 {
             let wt_choice = params.oscs[osc_idx].wt_select.value();
             if wt_choice == WavetableChoice::Custom {
-                let raw_path = &self.wavetable_paths[osc_idx];
-                if let Some(found) = resolve_wavetable_path(raw_path) {
-                    if let Ok(wt) = Wavetable::load_from_wav(&found) {
-                        bank.swap_custom(osc_idx, Arc::new(wt));
-                        resolved_paths[osc_idx] = found.to_string_lossy().into_owned();
-                        continue;
+                if let Some((found, wt)) = preloaded[osc_idx].take() {
+                    bank.swap_custom(osc_idx, wt);
+                    resolved_paths[osc_idx] = found.to_string_lossy().into_owned();
+                    continue;
+                }
+                if !use_preloaded {
+                    let raw_path = &self.wavetable_paths[osc_idx];
+                    if let Some(found) = resolve_wavetable_path(raw_path) {
+                        if let Ok(wt) = load_wavetable_cached(&found) {
+                            bank.swap_custom(osc_idx, wt);
+                            resolved_paths[osc_idx] = found.to_string_lossy().into_owned();
+                            continue;
+                        }
                     }
                 }
             }
@@ -326,17 +445,32 @@ pub fn init_patch(
     gui_context: &Arc<dyn GuiContext>,
     bank: &Arc<WavetableBank>,
 ) -> [String; 8] {
-    for (_, ptr, _) in params.param_map() {
+    let param_index = build_param_index(params);
+    init_patch_with_param_index(params, gui_context, bank, &param_index)
+}
+
+pub fn init_patch_with_param_index(
+    params: &Arc<JSynPluginParams>,
+    gui_context: &Arc<dyn GuiContext>,
+    bank: &Arc<WavetableBank>,
+    param_index: &[(String, ParamPtr)],
+) -> [String; 8] {
+    for &(_, ptr) in param_index {
         // SAFETY: `ptr` belongs to `params`.
         unsafe {
             let def = ptr.default_normalized_value();
-            gui_context.raw_begin_set_parameter(ptr);
-            gui_context.raw_set_parameter_normalized(ptr, def);
-            gui_context.raw_end_set_parameter(ptr);
+            if should_write_param(ptr, def) {
+                gui_context.raw_begin_set_parameter(ptr);
+                gui_context.raw_set_parameter_normalized(ptr, def);
+                gui_context.raw_end_set_parameter(ptr);
+            }
         }
     }
     params.mod_matrix.store_value(ModMatrixState::default());
     params.modseq_steps.store_value(ModSeqStepBank::default());
+    params
+        .fx_rack_order
+        .store_value(FxRackOrder::empty_explicit());
 
     let names = default_macro_names();
     if let Ok(mut guard) = params.macro_names.lock() {
@@ -350,6 +484,43 @@ pub fn init_patch(
     }
     set_persisted_preset_state(params, "INIT", false);
     names
+}
+
+/// Finds and loads the next valid preset in `entries` starting from `current_path` (falling back
+/// to `current_name`), skipping corrupt/unreadable files instead of dead-ending.
+pub fn select_next_valid_preset(
+    entries: &[DirectoryFileEntry],
+    current_path: Option<&Path>,
+    current_name: &str,
+    dir: isize,
+) -> Option<(JSynPatch, String, PathBuf)> {
+    if entries.is_empty() {
+        return None;
+    }
+    let cur_pos = current_path
+        .and_then(|p| entries.iter().position(|e| e.path == p))
+        .or_else(|| entries.iter().position(|e| e.name == current_name));
+    let len = entries.len() as isize;
+    let step = if dir >= 0 { 1isize } else { -1isize };
+    let start_idx = match cur_pos {
+        Some(idx) => (((idx as isize + dir) % len) + len) as usize % entries.len(),
+        None => {
+            if dir >= 0 {
+                0
+            } else {
+                entries.len() - 1
+            }
+        }
+    };
+    for offset in 0..entries.len() {
+        let idx = (((start_idx as isize + step * offset as isize) % len) + len) as usize
+            % entries.len();
+        let target = &entries[idx];
+        if let Ok(patch) = JSynPatch::load_from_file(&target.path) {
+            return Some((patch, target.name.clone(), target.path.clone()));
+        }
+    }
+    None
 }
 
 pub fn set_persisted_preset_state(params: &JSynPluginParams, name: &str, dirty: bool) {

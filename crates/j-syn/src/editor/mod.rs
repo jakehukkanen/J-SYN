@@ -48,6 +48,7 @@ mod modseq;
 mod noise_panel;
 mod osc_panel;
 mod preset_dirty;
+mod preset_loader;
 mod routing_tab;
 mod scope;
 mod settings_view;
@@ -69,6 +70,7 @@ use mod_bar::{ModSourcePill, ModUiState};
 use modseq::{build_modseq_tab, ModSeqSubTab};
 use noise_panel::build_noise_panel;
 use osc_panel::build_osc_panel;
+use preset_loader::CachedDirTree;
 use routing_tab::build_routing_tab;
 
 pub const BASE_WIDTH: u32 = tokens::WINDOW_W;
@@ -193,8 +195,18 @@ pub(crate) struct UiData {
     pub macro_names: [String; 8],
     pub current_preset_name: String,
     pub current_preset_display_name: String,
+    #[lens(ignore)]
+    pub current_preset_path: Option<std::path::PathBuf>,
+    #[lens(ignore)]
+    pub pending_preset_cursor: Option<(std::path::PathBuf, String)>,
     pub presets_dir_rev: u64,
     pub wavetables_dir_rev: u64,
+    pub cached_presets_tree: CachedDirTree,
+    #[lens(ignore)]
+    pub cached_presets_flat: Arc<Vec<crate::presets::DirectoryFileEntry>>,
+    pub cached_wavetables_tree: CachedDirTree,
+    #[lens(ignore)]
+    pub cached_wavetables_flat: Arc<Vec<crate::presets::DirectoryFileEntry>>,
     pub expanded_preset_folder: Option<String>,
     pub expanded_wt_folder: Option<String>,
     pub presets_dir_display: String,
@@ -204,7 +216,7 @@ pub(crate) struct UiData {
 }
 
 impl UiData {
-    fn set_preset_state(&mut self, name: String, dirty: bool) {
+    pub(crate) fn set_preset_state(&mut self, name: String, dirty: bool) {
         let dirty = dirty && name != "INIT";
         crate::presets::set_persisted_preset_state(&self.params, &name, dirty);
         self.current_preset_display_name =
@@ -342,16 +354,7 @@ impl Model for UiData {
                 meta.consume();
             }
             UiEvent::InitPatch => {
-                self.mod_ui.cancel_all_wt_loads();
-                self.macro_names = crate::presets::init_patch(
-                    &self.params,
-                    &self.gui_context,
-                    &self.bank,
-                );
-                crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
-                self.fx_menu.kind = FxOverlayMenuKind::None;
-                self.set_preset_state("INIT".to_string(), false);
-                self.mod_ui.clear_preset_baseline();
+                self.apply_init_patch();
                 self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                 meta.consume();
             }
@@ -379,7 +382,7 @@ impl Model for UiData {
                             .to_string();
                         let patch = crate::presets::JSynPatch::capture(&stem, &params);
                         if patch.save_to_file(&path).is_ok() {
-                            mod_ui.notify_external_sync(Some(stem));
+                            mod_ui.notify_external_sync(Some((stem, Some(path))));
                         }
                     }
                 });
@@ -404,7 +407,7 @@ impl Model for UiData {
                                 patch.name.clone()
                             };
                             // Apply parameter edits on the UI thread via SyncExternalState.
-                            mod_ui.queue_pending_patch(patch, name);
+                            mod_ui.queue_pending_patch_with_path(patch, name, Some(path));
                         }
                     }
                 });
@@ -412,50 +415,15 @@ impl Model for UiData {
             }
             UiEvent::LoadPresetPath(path, name) => {
                 if let Ok(patch) = crate::presets::JSynPatch::load_from_file(path) {
-                    self.mod_ui.cancel_all_wt_loads();
-                    self.macro_names = patch.apply(&self.params, &self.gui_context, &self.bank);
-                    crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
-                    self.fx_menu.kind = FxOverlayMenuKind::None;
-                    self.set_preset_state(name.clone(), false);
-                    self.mod_ui.capture_preset_baseline();
-                    self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
+                    if self.begin_load_patch(patch, name.clone(), Some(path.clone())) {
+                        self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
+                    }
                 }
                 meta.consume();
             }
             UiEvent::StepPreset(dir) => {
-                let cfg = crate::presets::JSynConfig::load();
-                let entries = crate::presets::scan_presets(cfg.presets_dir.as_deref());
-                if !entries.is_empty() {
-                    let cur_pos = entries
-                        .iter()
-                        .position(|e| e.name == self.current_preset_name);
-                    let next_idx = match cur_pos {
-                        Some(idx) => {
-                            let len = entries.len() as isize;
-                            (((idx as isize + *dir) % len) + len) as usize % entries.len()
-                        }
-                        None => {
-                            if *dir >= 0 {
-                                0
-                            } else {
-                                entries.len() - 1
-                            }
-                        }
-                    };
-                    let target = &entries[next_idx];
-                    if let Ok(patch) = crate::presets::JSynPatch::load_from_file(&target.path) {
-                        self.mod_ui.cancel_all_wt_loads();
-                        self.macro_names =
-                            patch.apply(&self.params, &self.gui_context, &self.bank);
-                        crate::presets::provision_active_fx(
-                            &self.params,
-                            &self.mod_ui.fx_swap_queue,
-                        );
-                        self.fx_menu.kind = FxOverlayMenuKind::None;
-                        self.set_preset_state(target.name.clone(), false);
-                        self.mod_ui.capture_preset_baseline();
-                        self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
-                    }
+                if self.step_preset(*dir) {
+                    self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                 }
                 meta.consume();
             }
@@ -499,6 +467,8 @@ impl Model for UiData {
                 let _ = cfg.save();
                 self.presets_dir_display = "(Not Set)".to_string();
                 self.expanded_preset_folder = None;
+                self.pending_preset_cursor = None;
+                self.refresh_presets_cache(None);
                 self.presets_dir_rev = self.presets_dir_rev.wrapping_add(1);
                 meta.consume();
             }
@@ -508,6 +478,7 @@ impl Model for UiData {
                 let _ = cfg.save();
                 self.wavetables_dir_display = "(Not Set)".to_string();
                 self.expanded_wt_folder = None;
+                self.refresh_wavetables_cache(None);
                 self.wavetables_dir_rev = self.wavetables_dir_rev.wrapping_add(1);
                 meta.consume();
             }
@@ -515,6 +486,8 @@ impl Model for UiData {
                 let cfg = crate::presets::JSynConfig::load();
                 self.presets_dir_display = format_dir_display(cfg.presets_dir.as_deref());
                 self.wavetables_dir_display = format_dir_display(cfg.wavetables_dir.as_deref());
+                self.refresh_presets_cache(cfg.presets_dir.as_deref());
+                self.refresh_wavetables_cache(cfg.wavetables_dir.as_deref());
                 self.expanded_preset_folder = None;
                 self.expanded_wt_folder = None;
                 self.presets_dir_rev = self.presets_dir_rev.wrapping_add(1);
@@ -560,14 +533,25 @@ impl Model for UiData {
             }
             UiEvent::SyncExternalState => {
                 let mut needs_mod_ui_rev = false;
-                if let Some((patch, name)) = self.mod_ui.take_pending_patch() {
-                    self.mod_ui.cancel_all_wt_loads();
-                    self.macro_names = patch.apply(&self.params, &self.gui_context, &self.bank);
-                    crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
-                    self.fx_menu.kind = FxOverlayMenuKind::None;
-                    self.set_preset_state(name, false);
-                    self.mod_ui.capture_preset_baseline();
-                    needs_mod_ui_rev = true;
+                if let Some(pending) = self.mod_ui.take_pending_patch() {
+                    match pending.load_gen {
+                        Some(load_gen) => {
+                            if load_gen == self.mod_ui.current_preset_load_gen() {
+                                self.commit_loaded_patch(
+                                    pending.patch,
+                                    pending.name,
+                                    pending.path,
+                                    pending.preloaded_wts.unwrap_or([None, None, None, None]),
+                                );
+                                needs_mod_ui_rev = true;
+                            }
+                        }
+                        None => {
+                            if self.begin_load_patch(pending.patch, pending.name, pending.path) {
+                                needs_mod_ui_rev = true;
+                            }
+                        }
+                    }
                 }
                 for osc_idx in 0..4 {
                     if let Some(load_gen) = self.mod_ui.take_pending_wt_custom(osc_idx) {
@@ -582,7 +566,9 @@ impl Model for UiData {
                     }
                 }
                 if self.mod_ui.take_external_dirs_dirty() {
-                    if let Some(name) = self.mod_ui.take_pending_preset_name() {
+                    if let Some((name, saved_path)) = self.mod_ui.take_pending_preset_saved() {
+                        self.pending_preset_cursor = None;
+                        self.current_preset_path = saved_path;
                         self.set_preset_state(name, false);
                         self.mod_ui.capture_preset_baseline();
                     }
@@ -592,6 +578,8 @@ impl Model for UiData {
                     let cfg = crate::presets::JSynConfig::load();
                     self.presets_dir_display = format_dir_display(cfg.presets_dir.as_deref());
                     self.wavetables_dir_display = format_dir_display(cfg.wavetables_dir.as_deref());
+                    self.refresh_presets_cache(cfg.presets_dir.as_deref());
+                    self.refresh_wavetables_cache(cfg.wavetables_dir.as_deref());
                     self.presets_dir_rev = self.presets_dir_rev.wrapping_add(1);
                     self.wavetables_dir_rev = self.wavetables_dir_rev.wrapping_add(1);
                     needs_mod_ui_rev = true;
@@ -882,6 +870,12 @@ fn build_j_syn_ui_inner(
     let (initial_preset_name, initial_preset_dirty) = mod_ui.sync_preset_on_editor_open();
     let initial_preset_display_name =
         crate::presets::format_preset_display_name(&initial_preset_name, initial_preset_dirty);
+    let initial_presets_tree =
+        crate::presets::scan_preset_tree(initial_cfg.presets_dir.as_deref());
+    let initial_presets_flat = crate::presets::flatten_directory_tree(&initial_presets_tree);
+    let initial_wavetables_tree =
+        crate::presets::scan_wavetable_tree(initial_cfg.wavetables_dir.as_deref());
+    let initial_wavetables_flat = crate::presets::flatten_directory_tree(&initial_wavetables_tree);
     UiData {
         params: params.clone(),
         mod_ui: mod_ui.clone(),
@@ -897,8 +891,14 @@ fn build_j_syn_ui_inner(
         macro_names: initial_macro_names,
         current_preset_name: initial_preset_name,
         current_preset_display_name: initial_preset_display_name,
+        current_preset_path: None,
+        pending_preset_cursor: None,
         presets_dir_rev: 0,
         wavetables_dir_rev: 0,
+        cached_presets_tree: CachedDirTree(Arc::new(initial_presets_tree)),
+        cached_presets_flat: Arc::new(initial_presets_flat),
+        cached_wavetables_tree: CachedDirTree(Arc::new(initial_wavetables_tree)),
+        cached_wavetables_flat: Arc::new(initial_wavetables_flat),
         expanded_preset_folder: None,
         expanded_wt_folder: None,
         presets_dir_display: format_dir_display(initial_cfg.presets_dir.as_deref()),

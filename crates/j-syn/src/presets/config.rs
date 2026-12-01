@@ -138,9 +138,14 @@ fn collect_dir_entries(
         if is_hidden_name(&path) {
             continue;
         }
-        if path.is_dir() {
+        let (is_dir, is_file) = match entry.file_type() {
+            Ok(ft) if ft.is_symlink() => (path.is_dir(), path.is_file()),
+            Ok(ft) => (ft.is_dir(), ft.is_file()),
+            Err(_) => (path.is_dir(), path.is_file()),
+        };
+        if is_dir {
             subdirs.push(path);
-        } else if path.is_file() {
+        } else if is_file {
             let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
                 continue;
             };
@@ -221,6 +226,12 @@ fn collect_folder_files(folders: &[DirectoryFolder], out: &mut Vec<DirectoryFile
         out.extend(folder.files.iter().cloned());
         collect_folder_files(&folder.subfolders, out);
     }
+}
+
+pub fn flatten_directory_tree(tree: &DirectoryTree) -> Vec<DirectoryFileEntry> {
+    let mut entries = tree.root_files.clone();
+    collect_folder_files(&tree.folders, &mut entries);
+    entries
 }
 
 pub(super) fn scan_extension(dir: Option<&str>, ext_lower: &str) -> Vec<DirectoryFileEntry> {

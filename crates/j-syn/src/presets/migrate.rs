@@ -235,7 +235,10 @@ pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPt
                 ptr.default_normalized_value()
             }
             ParamPtr::FloatParam(_) => {
-                if id.starts_with("fx_p1_") || id.starts_with("bus_b_fx_p1_") {
+                if (id.starts_with("fx_p1_") || id.starts_with("bus_b_fx_p1_"))
+                    && !patch.enum_names.contains_key("fx_dist_m_1")
+                    && (patch.params.contains_key(id) || patch.plain_params.contains_key(id))
+                {
                     if let Some((type_id, dist_m_id, _)) = legacy_distortion_slot_keys(id) {
                         if is_legacy_distortion_slot(patch, &type_id, &dist_m_id) {
                             return 0.50;
