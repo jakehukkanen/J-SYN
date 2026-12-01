@@ -925,4 +925,52 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn legacy_pm_enum_names_alias_to_fm_labels() {
+        let params_obj = Arc::new(JSynPluginParams::default());
+        let param_map = params_obj.param_map();
+        let ptr_for = |id: &str| {
+            *param_map
+                .iter()
+                .find(|(pid, _, _)| pid == id)
+                .map(|(_, ptr, _)| ptr)
+                .unwrap_or_else(|| panic!("missing param id {id}"))
+        };
+
+        let mut legacy = JSynPatch::default();
+        legacy.enum_names.insert("mod_type_1".into(), "PM".into());
+        legacy.enum_names.insert("mod_type_2".into(), "RM".into());
+        legacy
+            .enum_names
+            .insert("mod_order_1".into(), "PM>W".into());
+        legacy
+            .enum_names
+            .insert("mod_order_2".into(), "W>PM".into());
+
+        for (id, expected) in [
+            ("mod_type_1", "FM"),
+            ("mod_type_2", "RM"),
+            ("mod_order_1", "FM>W"),
+            ("mod_order_2", "W>FM"),
+        ] {
+            let ptr = ptr_for(id);
+            let norm = resolve_patch_param_norm(&legacy, id, ptr);
+            assert_eq!(
+                unsafe { ptr.normalized_value_to_string(norm, false) },
+                expected,
+                "legacy PM alias mismatch on {id}"
+            );
+        }
+
+        let captured = JSynPatch::capture("FM Check", &params_obj);
+        assert_eq!(
+            captured.enum_names.get("mod_type_1").map(String::as_str),
+            Some("FM")
+        );
+        assert_eq!(
+            captured.enum_names.get("mod_order_1").map(String::as_str),
+            Some("FM>W")
+        );
+    }
 }

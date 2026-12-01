@@ -62,10 +62,10 @@ pub(super) fn build_osc_panel(
     ];
     const UNIFIED_MOD_ITEMS: &[(&str, ModSourceParam, ModTypeParam)] = &[
         ("Off", ModSourceParam::Off, ModTypeParam::Pm),
-        ("PM 1", ModSourceParam::Osc1, ModTypeParam::Pm),
-        ("PM 2", ModSourceParam::Osc2, ModTypeParam::Pm),
-        ("PM 3", ModSourceParam::Osc3, ModTypeParam::Pm),
-        ("PM 4", ModSourceParam::Osc4, ModTypeParam::Pm),
+        ("FM 1", ModSourceParam::Osc1, ModTypeParam::Pm),
+        ("FM 2", ModSourceParam::Osc2, ModTypeParam::Pm),
+        ("FM 3", ModSourceParam::Osc3, ModTypeParam::Pm),
+        ("FM 4", ModSourceParam::Osc4, ModTypeParam::Pm),
         ("RM 1", ModSourceParam::Osc1, ModTypeParam::Rm),
         ("RM 2", ModSourceParam::Osc2, ModTypeParam::Rm),
         ("RM 3", ModSourceParam::Osc3, ModTypeParam::Rm),
@@ -378,7 +378,7 @@ pub(super) fn build_osc_panel(
                                                 let src = osc.mod_source.value();
                                                 let ty = osc.mod_type.value();
                                                 let prefix = match ty {
-                                                    ModTypeParam::Pm => "PM",
+                                                    ModTypeParam::Pm => "FM",
                                                     ModTypeParam::Rm => "RM",
                                                 };
                                                 match src {
