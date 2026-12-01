@@ -13,6 +13,7 @@ SCENARIOS=(
     "scenarios/ui_lint_scale.toml"
     "scenarios/pr43_custom_wavetable_sync.toml"
     "scenarios/pr43_standalone_scale_sync.toml"
+    "scenarios/preset_name_dirty.toml"
 )
 
 TMP_ROOT="$(mktemp -d)"
@@ -20,7 +21,15 @@ trap 'rm -rf "${TMP_ROOT}"' EXIT
 
 TMP_HOME="${TMP_ROOT}/home"
 WT_DIR="${TMP_ROOT}/wavetables"
-mkdir -p "${TMP_HOME}/.config/j-syn" "${WT_DIR}"
+PRESETS_DIR="${TMP_ROOT}/presets"
+mkdir -p "${TMP_HOME}/.config/j-syn" "${WT_DIR}" "${PRESETS_DIR}"
+
+cat > "${PRESETS_DIR}/Test Preset.json" <<'JSON'
+{
+  "version": 2,
+  "name": "Test Preset"
+}
+JSON
 
 # Generate a deterministic 2048-sample single-cycle sawtooth WAV fixture (no binary committed to git).
 python3 - "${WT_DIR}/test_fixture.wav" <<'PY'
@@ -36,7 +45,7 @@ PY
 
 cat > "${TMP_HOME}/.config/j-syn/config.json" <<JSON
 {
-  "presets_dir": null,
+  "presets_dir": "${PRESETS_DIR}",
   "wavetables_dir": "${WT_DIR}",
   "theme": "Studio Amber",
   "ui_scale": 100,

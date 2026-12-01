@@ -4,7 +4,7 @@
 //! reopening the editor still detects edits made via DAW host UI or automation.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::Ordering;
 
 use nih_plug::prelude::{ParamPtr, Params};
 
@@ -13,7 +13,6 @@ use crate::JSynPluginParams;
 pub(crate) struct PresetDirtyTracker {
     params: Arc<JSynPluginParams>,
     param_ptrs: Vec<ParamPtr>,
-    poll_counter: AtomicU8,
 }
 
 impl PresetDirtyTracker {
@@ -22,11 +21,7 @@ impl PresetDirtyTracker {
             .into_iter()
             .map(|(_, ptr, _)| ptr)
             .collect();
-        Self {
-            params,
-            param_ptrs,
-            poll_counter: AtomicU8::new(0),
-        }
+        Self { params, param_ptrs }
     }
 
     pub fn compute_patch_state_hash(&self) -> u64 {
@@ -112,7 +107,6 @@ impl PresetDirtyTracker {
         self.params
             .preset_has_baseline
             .store(true, Ordering::Release);
-        self.poll_counter.store(0, Ordering::Relaxed);
         if let Ok(mut guard) = self.params.preset_dirty.lock() {
             *guard = false;
         }
@@ -122,7 +116,6 @@ impl PresetDirtyTracker {
         self.params
             .preset_has_baseline
             .store(false, Ordering::Release);
-        self.poll_counter.store(0, Ordering::Relaxed);
         if let Ok(mut guard) = self.params.preset_dirty.lock() {
             *guard = false;
         }
@@ -173,10 +166,6 @@ impl PresetDirtyTracker {
 
     pub fn poll_frame(&self) -> bool {
         if !self.params.preset_has_baseline.load(Ordering::Acquire) {
-            return false;
-        }
-        let tick = self.poll_counter.fetch_add(1, Ordering::Relaxed);
-        if !tick.is_multiple_of(6) {
             return false;
         }
         self.check_dirty_now()

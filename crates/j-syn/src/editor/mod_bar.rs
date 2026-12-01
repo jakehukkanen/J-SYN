@@ -53,6 +53,8 @@ pub(crate) struct ModUiState {
     last_enabled_mask: AtomicU64,
     external_sync_rev: AtomicU64,
     last_external_sync_rev: AtomicU64,
+    preset_dirty_rev: AtomicU64,
+    last_preset_dirty_rev: AtomicU64,
     drag_scroll_tick: AtomicU64,
     external_dirs_dirty: AtomicBool,
     pending_preset_name: Mutex<Option<String>>,
@@ -99,6 +101,8 @@ impl ModUiState {
             last_enabled_mask: AtomicU64::new(initial_mask),
             external_sync_rev: AtomicU64::new(0),
             last_external_sync_rev: AtomicU64::new(0),
+            preset_dirty_rev: AtomicU64::new(0),
+            last_preset_dirty_rev: AtomicU64::new(0),
             drag_scroll_tick: AtomicU64::new(0),
             external_dirs_dirty: AtomicBool::new(false),
             pending_preset_name: Mutex::new(None),
@@ -231,7 +235,18 @@ impl ModUiState {
     }
 
     pub fn poll_preset_dirty_frame(&self) -> bool {
-        self.preset_dirty.poll_frame()
+        if self.preset_dirty.poll_frame() {
+            self.preset_dirty_rev.fetch_add(1, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn poll_preset_dirty_changed(&self) -> bool {
+        let cur = self.preset_dirty_rev.load(Ordering::Acquire);
+        let prev = self.last_preset_dirty_rev.swap(cur, Ordering::Relaxed);
+        cur != prev
     }
 
     pub fn next_wt_load_gen(&self, osc_idx: usize) -> u64 {
@@ -384,8 +399,10 @@ impl ModUiState {
     /// event dispatch without `cx.add_timer` (which `vizia_baseview` never ticks) and without the
     /// process-global `BaseviewProxy` queue.
     pub fn frame_sync_token(&self) -> FrameSyncToken {
+        let _ = self.poll_preset_dirty_frame();
         FrameSyncToken {
             external_sync_rev: self.external_sync_rev.load(Ordering::Acquire),
+            preset_dirty_rev: self.preset_dirty_rev.load(Ordering::Acquire),
             enabled_mask: Self::compute_enabled_mask(&self.params),
             drag_scroll_tick: self.drag_scroll_tick.load(Ordering::Relaxed),
             #[cfg(feature = "ui-inspector")]
@@ -1019,6 +1036,7 @@ impl ModUiHost for ModUiState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Data)]
 pub(crate) struct FrameSyncToken {
     pub external_sync_rev: u64,
+    pub preset_dirty_rev: u64,
     pub enabled_mask: u64,
     pub drag_scroll_tick: u64,
     #[cfg(feature = "ui-inspector")]
@@ -1078,7 +1096,7 @@ pub(crate) fn mount_ui_frame_sync(cx: &mut Context, mod_ui: Arc<ModUiState>) {
             if mod_ui.poll_external_sync_changed() {
                 cx.emit(UiEvent::SyncExternalState);
             }
-            if mod_ui.poll_preset_dirty_frame() {
+            if mod_ui.poll_preset_dirty_changed() {
                 cx.emit(UiEvent::PresetDirtyChanged);
             }
             if let Some((scroll_entity, dy)) =
@@ -1217,6 +1235,21 @@ mod tests {
         let t4 = ui.frame_sync_token();
         assert_ne!(t4, t3, "active drag tick must advance frame_sync_token");
         assert_eq!(t4, ui.frame_sync_token(), "token must stabilize after changes");
+
+        // Editing a clean named preset advances frame_sync_token via preset_dirty_rev once.
+        crate::presets::set_persisted_preset_state(&params, "FrameSyncPreset", false);
+        ui.capture_preset_baseline();
+        assert_eq!(t4, ui.frame_sync_token(), "clean baseline must not advance token");
+        assert!(!ui.poll_preset_dirty_changed());
+        {
+            let mut guard = params.macro_names.lock().unwrap();
+            guard[0] = "EDITED".to_string();
+        }
+        let t5 = ui.frame_sync_token();
+        assert_ne!(t5, t4, "dirty transition must advance frame_sync_token");
+        assert!(ui.poll_preset_dirty_changed());
+        assert!(!ui.poll_preset_dirty_changed());
+        assert_eq!(t5, ui.frame_sync_token(), "token must stabilize once dirty");
     }
 }
 
