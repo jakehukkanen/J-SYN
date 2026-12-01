@@ -239,8 +239,8 @@ impl Wavetable {
     fn frame_position(&self, wt_pos: f32) -> (usize, usize, f32) {
         let clamped = wt_pos.clamp(0.0, 1.0);
         if !self.interpolate_frames {
-            let idx = ((clamped * self.num_frames as f32).floor() as usize)
-                .min(self.num_frames - 1);
+            let idx =
+                ((clamped * self.num_frames as f32).floor() as usize).min(self.num_frames - 1);
             return (idx, idx, 0.0);
         }
         let pos = clamped * (self.num_frames - 1) as f32;
@@ -518,7 +518,9 @@ impl WavetableBank {
             ArcSwap::from(Arc::clone(
                 &factory[FactoryWavetable::DigitalFormant as usize],
             )),
-            ArcSwap::from(Arc::clone(&factory[FactoryWavetable::HarmonicSync as usize])),
+            ArcSwap::from(Arc::clone(
+                &factory[FactoryWavetable::HarmonicSync as usize],
+            )),
             ArcSwap::from(Arc::clone(
                 &factory[FactoryWavetable::AggressivePwm as usize],
             )),

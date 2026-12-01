@@ -20,8 +20,7 @@ fn clamp_finite_norm(norm: f32, ptr: ParamPtr) -> f32 {
 fn enum_name_alias<'a>(version: u32, id: &str, name: &'a str) -> &'a str {
     if version < 3 && id.starts_with("wt_select_") && name == "Basic Shapes" {
         "Basic Shapes Interp"
-    } else if name == "Sub"
-        && (id.ends_with("_direct") || id == "f1_out_bus" || id == "f2_out_bus")
+    } else if name == "Sub" && (id.ends_with("_direct") || id == "f1_out_bus" || id == "f2_out_bus")
     {
         "Bus C"
     } else if id == "fx_bus_topo" {
@@ -154,6 +153,16 @@ fn is_legacy_distortion_slot(patch: &JSynPatch, type_id: &str, dist_m_id: &str) 
     false
 }
 
+#[inline]
+fn migrate_plain_enum_index(version: u32, id: &str, plain: f32) -> f32 {
+    let idx = plain.round();
+    if version < 3 && id.starts_with("wt_select_") && (0.0..=4.0).contains(&idx) {
+        idx + 1.0
+    } else {
+        idx
+    }
+}
+
 pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPtr) -> f32 {
     // SAFETY: Caller passes valid `ParamPtr` from a live `JSynPluginParams`.
     unsafe {
@@ -167,7 +176,7 @@ pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPt
                     }
                     if let Some(&plain) = patch.plain_params.get(id) {
                         if plain.is_finite() {
-                            let idx = plain.round();
+                            let idx = migrate_plain_enum_index(patch.version, id, plain);
                             if idx >= 0.0 && idx <= steps as f32 {
                                 return clamp_finite_norm(ptr.preview_normalized(idx), ptr);
                             }
@@ -178,10 +187,7 @@ pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPt
 
                 if let Some(&plain) = patch.plain_params.get(id) {
                     if plain.is_finite() && plain >= 0.0 {
-                        let mut idx = plain.round();
-                        if patch.version < 3 && id.starts_with("wt_select_") && idx <= 4.0 {
-                            idx += 1.0;
-                        }
+                        let idx = migrate_plain_enum_index(patch.version, id, plain);
                         if idx <= steps as f32 {
                             return clamp_finite_norm(ptr.preview_normalized(idx), ptr);
                         }
