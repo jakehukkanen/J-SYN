@@ -47,6 +47,7 @@ mod mod_pill;
 mod modseq;
 mod noise_panel;
 mod osc_panel;
+mod preset_dirty;
 mod routing_tab;
 mod scope;
 mod settings_view;
@@ -191,7 +192,6 @@ pub(crate) struct UiData {
     pub gear_radius: f32,
     pub macro_names: [String; 8],
     pub current_preset_name: String,
-    pub preset_dirty: bool,
     pub current_preset_display_name: String,
     pub presets_dir_rev: u64,
     pub wavetables_dir_rev: u64,
@@ -210,7 +210,6 @@ impl UiData {
         self.current_preset_display_name =
             crate::presets::format_preset_display_name(&name, dirty);
         self.current_preset_name = name;
-        self.preset_dirty = dirty;
     }
 }
 
@@ -880,11 +879,7 @@ fn build_j_syn_ui_inner(
         .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|_| std::array::from_fn(|i| format!("MACRO {}", i + 1)));
-    let (initial_preset_name, initial_preset_dirty) =
-        crate::presets::read_persisted_preset_state(&params);
-    if !initial_preset_dirty && initial_preset_name != "INIT" {
-        mod_ui.capture_preset_baseline();
-    }
+    let (initial_preset_name, initial_preset_dirty) = mod_ui.sync_preset_on_editor_open();
     let initial_preset_display_name =
         crate::presets::format_preset_display_name(&initial_preset_name, initial_preset_dirty);
     UiData {
@@ -901,7 +896,6 @@ fn build_j_syn_ui_inner(
         gear_radius: initial_cfg.gear_radius.clamp(0.10, 0.60),
         macro_names: initial_macro_names,
         current_preset_name: initial_preset_name,
-        preset_dirty: initial_preset_dirty,
         current_preset_display_name: initial_preset_display_name,
         presets_dir_rev: 0,
         wavetables_dir_rev: 0,

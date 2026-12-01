@@ -57,10 +57,7 @@ pub(crate) struct ModUiState {
     external_dirs_dirty: AtomicBool,
     pending_preset_name: Mutex<Option<String>>,
     pending_patch: Mutex<Option<(crate::presets::JSynPatch, String)>>,
-    param_ptrs: Vec<nih_plug::prelude::ParamPtr>,
-    baseline_hash: AtomicU64,
-    has_baseline: AtomicBool,
-    dirty_poll_counter: AtomicU8,
+    preset_dirty: super::preset_dirty::PresetDirtyTracker,
     wt_load_gen: [AtomicU64; 4],
     pending_wt_custom: [AtomicU64; 4],
     drop_rects: Mutex<Box<[(f32, f32, f32, f32, u8); NUM_MOD_DESTS]>>,
@@ -79,10 +76,7 @@ impl ModUiState {
         #[cfg(feature = "ui-inspector")]
         let inspector_param_ids = super::inspector_bridge::build_param_id_map(&params);
         let initial_mask = Self::compute_enabled_mask(&params);
-        let param_ptrs = nih_plug::prelude::Params::param_map(params.as_ref())
-            .into_iter()
-            .map(|(_, ptr, _)| ptr)
-            .collect();
+        let preset_dirty = super::preset_dirty::PresetDirtyTracker::new(params.clone());
         Self {
             params,
             telemetry,
@@ -109,10 +103,7 @@ impl ModUiState {
             external_dirs_dirty: AtomicBool::new(false),
             pending_preset_name: Mutex::new(None),
             pending_patch: Mutex::new(None),
-            param_ptrs,
-            baseline_hash: AtomicU64::new(0),
-            has_baseline: AtomicBool::new(false),
-            dirty_poll_counter: AtomicU8::new(0),
+            preset_dirty,
             wt_load_gen: std::array::from_fn(|_| AtomicU64::new(0)),
             pending_wt_custom: std::array::from_fn(|_| AtomicU64::new(0)),
             drop_rects: Mutex::new(Box::new([(0.0, 0.0, 0.0, 0.0, UNSET_U8); NUM_MOD_DESTS])),
@@ -227,139 +218,20 @@ impl ModUiState {
         self.pending_patch.lock().ok().and_then(|mut g| g.take())
     }
 
-    pub fn compute_patch_state_hash(&self) -> u64 {
-        const FNV_OFFSET: u64 = 0xcbf29ce484222325;
-        const FNV_PRIME: u64 = 0x100000001b3;
-        #[inline]
-        fn mix_u64(h: &mut u64, v: u64) {
-            *h ^= v;
-            *h = h.wrapping_mul(FNV_PRIME);
-        }
-        #[inline]
-        fn mix_f32(h: &mut u64, v: f32) {
-            let bits = if v == 0.0 { 0 } else { v.to_bits() };
-            mix_u64(h, bits as u64);
-        }
-        #[inline]
-        fn mix_str(h: &mut u64, s: &str) {
-            mix_u64(h, s.len() as u64);
-            for &b in s.as_bytes() {
-                mix_u64(h, b as u64);
-            }
-        }
-
-        let mut h = FNV_OFFSET;
-        for &ptr in &self.param_ptrs {
-            // SAFETY: `ptr` comes from `self.params.param_map()` on a live `JSynPluginParams`.
-            let norm = unsafe { ptr.unmodulated_normalized_value() };
-            mix_f32(&mut h, norm);
-        }
-        let mat = self.params.mod_matrix.snapshot();
-        for slot in &mat.slots {
-            mix_u64(&mut h, slot.source as u64);
-            mix_u64(&mut h, slot.destination.index() as u64);
-            mix_f32(&mut h, slot.depth);
-            mix_u64(&mut h, slot.bipolar as u64);
-            mix_u64(&mut h, slot.enabled as u64);
-            mix_u64(&mut h, slot.bypassed as u64);
-            mix_u64(&mut h, slot.aux_source as u64);
-            mix_f32(&mut h, slot.curve);
-        }
-        let seqs = self.params.modseq_steps.snapshot();
-        for row in &seqs.seqs {
-            for step in row {
-                mix_f32(&mut h, step.start_level);
-                mix_f32(&mut h, step.end_level);
-                mix_f32(&mut h, step.tension);
-                mix_u64(&mut h, step.shape as u64);
-                mix_u64(&mut h, step.span as u64);
-            }
-        }
-        for curve in &seqs.msegs {
-            mix_u64(&mut h, curve.num_nodes as u64);
-            for node in &curve.nodes[..curve.num_nodes.min(curve.nodes.len())] {
-                mix_f32(&mut h, node.time_x);
-                mix_f32(&mut h, node.level_y);
-                mix_f32(&mut h, node.tension);
-            }
-        }
-        let order = self.params.reconciled_fx_rack_order();
-        for lane in &order.lanes {
-            for &slot in lane {
-                mix_u64(&mut h, slot as u64);
-            }
-        }
-        if let Ok(guard) = self.params.macro_names.lock() {
-            for name in guard.iter() {
-                mix_str(&mut h, name);
-            }
-        }
-        if let Ok(guard) = self.params.wavetable_paths.lock() {
-            for path in guard.iter() {
-                mix_str(&mut h, path);
-            }
-        }
-        h
-    }
-
     pub fn capture_preset_baseline(&self) {
-        let hash = self.compute_patch_state_hash();
-        self.baseline_hash.store(hash, Ordering::Release);
-        self.has_baseline.store(true, Ordering::Release);
-        self.dirty_poll_counter.store(0, Ordering::Relaxed);
-        if let Ok(mut guard) = self.params.preset_dirty.lock() {
-            *guard = false;
-        }
+        self.preset_dirty.capture_baseline();
     }
 
     pub fn clear_preset_baseline(&self) {
-        self.has_baseline.store(false, Ordering::Release);
-        self.dirty_poll_counter.store(0, Ordering::Relaxed);
-        if let Ok(mut guard) = self.params.preset_dirty.lock() {
-            *guard = false;
-        }
+        self.preset_dirty.clear_baseline();
     }
 
-    pub fn check_preset_dirty_now(&self) -> bool {
-        if !self.has_baseline.load(Ordering::Acquire) {
-            return false;
-        }
-        let is_init = self
-            .params
-            .current_preset_name
-            .lock()
-            .map(|g| g.as_str() == "INIT")
-            .unwrap_or(true);
-        if is_init {
-            return false;
-        }
-        let already_dirty = self
-            .params
-            .preset_dirty
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(false);
-        if already_dirty {
-            return false;
-        }
-        if self.compute_patch_state_hash() != self.baseline_hash.load(Ordering::Acquire) {
-            if let Ok(mut guard) = self.params.preset_dirty.lock() {
-                *guard = true;
-            }
-            return true;
-        }
-        false
+    pub fn sync_preset_on_editor_open(&self) -> (String, bool) {
+        self.preset_dirty.sync_on_editor_open()
     }
 
     pub fn poll_preset_dirty_frame(&self) -> bool {
-        if !self.has_baseline.load(Ordering::Acquire) {
-            return false;
-        }
-        let tick = self.dirty_poll_counter.fetch_add(1, Ordering::Relaxed);
-        if !tick.is_multiple_of(6) {
-            return false;
-        }
-        self.check_preset_dirty_now()
+        self.preset_dirty.poll_frame()
     }
 
     pub fn next_wt_load_gen(&self, osc_idx: usize) -> u64 {
@@ -1345,65 +1217,6 @@ mod tests {
         let t4 = ui.frame_sync_token();
         assert_ne!(t4, t3, "active drag tick must advance frame_sync_token");
         assert_eq!(t4, ui.frame_sync_token(), "token must stabilize after changes");
-    }
-
-    #[test]
-    fn preset_dirty_detection_tracks_changes_on_named_preset_only() {
-        let params = Arc::new(JSynPluginParams::default());
-        let telemetry = Arc::new(ModUiTelemetry::new());
-        let swap_queue = Arc::new(FxEngineSwapQueue::new(48_000.0));
-        let ui = ModUiState::new(params.clone(), telemetry, swap_queue);
-
-        // INIT never becomes dirty.
-        crate::presets::set_persisted_preset_state(&params, "INIT", false);
-        ui.capture_preset_baseline();
-        {
-            let mut guard = params.macro_names.lock().unwrap();
-            guard[0] = "CHANGED".to_string();
-        }
-        assert!(!ui.check_preset_dirty_now());
-        assert_eq!(
-            crate::presets::read_persisted_preset_state(&params),
-            ("INIT".to_string(), false)
-        );
-
-        // Named preset starts clean after baseline capture.
-        crate::presets::set_persisted_preset_state(&params, "My Bass", false);
-        ui.capture_preset_baseline();
-        assert!(!ui.check_preset_dirty_now());
-        assert_eq!(
-            crate::presets::format_preset_display_name("My Bass", false),
-            "My Bass"
-        );
-
-        // Editing mod matrix marks the named preset dirty once.
-        let mut mat = params.mod_matrix.snapshot();
-        mat.slots[0].depth = 0.42;
-        mat.slots[0].enabled = true;
-        params.mod_matrix.store_value(mat);
-
-        assert!(ui.check_preset_dirty_now());
-        assert!(!ui.check_preset_dirty_now(), "should not re-fire once dirty");
-        let (name, dirty) = crate::presets::read_persisted_preset_state(&params);
-        assert_eq!(name, "My Bass");
-        assert!(dirty);
-        assert_eq!(
-            crate::presets::format_preset_display_name(&name, dirty),
-            "My Bass *"
-        );
-
-        // Re-capturing baseline (e.g. Save) or resetting to INIT clears dirty.
-        ui.capture_preset_baseline();
-        assert_eq!(
-            crate::presets::read_persisted_preset_state(&params),
-            ("My Bass".to_string(), false)
-        );
-        crate::presets::set_persisted_preset_state(&params, "INIT", false);
-        ui.clear_preset_baseline();
-        assert_eq!(
-            crate::presets::read_persisted_preset_state(&params),
-            ("INIT".to_string(), false)
-        );
     }
 }
 

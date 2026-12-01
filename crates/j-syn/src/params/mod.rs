@@ -1,5 +1,6 @@
 //! `nih-plug` parameter definitions, nested racks, and persisted plugin state.
 
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
@@ -230,6 +231,9 @@ pub struct JSynPluginParams {
 
     #[persist = "preset_dirty"]
     pub preset_dirty: Arc<Mutex<bool>>,
+
+    pub preset_baseline_hash: Arc<AtomicU64>,
+    pub preset_has_baseline: Arc<AtomicBool>,
 }
 
 impl JSynPluginParams {
@@ -421,6 +425,8 @@ impl Default for JSynPluginParams {
             }))),
             current_preset_name: Arc::new(Mutex::new("INIT".to_string())),
             preset_dirty: Arc::new(Mutex::new(false)),
+            preset_baseline_hash: Arc::new(AtomicU64::new(0)),
+            preset_has_baseline: Arc::new(AtomicBool::new(false)),
         }
     }
 }
