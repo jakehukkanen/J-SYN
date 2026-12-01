@@ -1,6 +1,6 @@
 //! `nih-plug` parameter definitions, nested racks, and persisted plugin state.
 
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
@@ -71,6 +71,46 @@ where
     {
         let guard = self.0.load();
         f(&**guard)
+    }
+}
+
+/// Persisted `Mutex<T>` field that invalidates the session preset dirty-tracking baseline
+/// whenever `nih-plug` deserializes state in-place (`VST3::setState` / `clap_plugin_state::load`).
+pub struct PersistedPresetField<T> {
+    value: Arc<Mutex<T>>,
+    preset_has_baseline: Arc<AtomicBool>,
+}
+
+impl<T> PersistedPresetField<T> {
+    pub fn new(initial: T, preset_has_baseline: Arc<AtomicBool>) -> Self {
+        Self {
+            value: Arc::new(Mutex::new(initial)),
+            preset_has_baseline,
+        }
+    }
+
+    pub fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, T>> {
+        self.value.lock()
+    }
+}
+
+impl<'a, T> PersistentField<'a, T> for PersistedPresetField<T>
+where
+    T: Serialize + DeserializeOwned + Send + 'static,
+{
+    fn set(&self, new_value: T) {
+        if let Ok(mut guard) = self.value.lock() {
+            *guard = new_value;
+        }
+        self.preset_has_baseline.store(false, Ordering::Release);
+    }
+
+    fn map<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&T) -> R,
+    {
+        let guard = self.value.lock().unwrap_or_else(|e| e.into_inner());
+        f(&guard)
     }
 }
 
@@ -227,10 +267,10 @@ pub struct JSynPluginParams {
     pub macro_names: Arc<Mutex<[String; 8]>>,
 
     #[persist = "current_preset_name"]
-    pub current_preset_name: Arc<Mutex<String>>,
+    pub current_preset_name: PersistedPresetField<String>,
 
     #[persist = "preset_dirty"]
-    pub preset_dirty: Arc<Mutex<bool>>,
+    pub preset_dirty: PersistedPresetField<bool>,
 
     pub preset_baseline_hash: Arc<AtomicU64>,
     pub preset_has_baseline: Arc<AtomicBool>,
@@ -332,6 +372,7 @@ impl MacroPluginParams {
 
 impl Default for JSynPluginParams {
     fn default() -> Self {
+        let preset_has_baseline = Arc::new(AtomicBool::new(false));
         Self {
             editor_state: editor::default_state(),
             wavetable_paths: Arc::new(Mutex::new([
@@ -423,10 +464,13 @@ impl Default for JSynPluginParams {
             macro_names: Arc::new(Mutex::new(std::array::from_fn(|i| {
                 format!("MACRO {}", i + 1)
             }))),
-            current_preset_name: Arc::new(Mutex::new("INIT".to_string())),
-            preset_dirty: Arc::new(Mutex::new(false)),
+            current_preset_name: PersistedPresetField::new(
+                "INIT".to_string(),
+                Arc::clone(&preset_has_baseline),
+            ),
+            preset_dirty: PersistedPresetField::new(false, Arc::clone(&preset_has_baseline)),
             preset_baseline_hash: Arc::new(AtomicU64::new(0)),
-            preset_has_baseline: Arc::new(AtomicBool::new(false)),
+            preset_has_baseline,
         }
     }
 }

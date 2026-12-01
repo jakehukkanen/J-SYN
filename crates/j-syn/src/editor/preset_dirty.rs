@@ -273,4 +273,48 @@ mod tests {
             assert_eq!(tracker.sync_on_editor_open(), ("Lead".to_string(), true));
         }
     }
+
+    #[test]
+    fn in_place_host_state_restore_invalidates_stale_baseline() {
+        use nih_plug::params::persist::PersistentField;
+
+        let params = Arc::new(JSynPluginParams::default());
+        crate::presets::set_persisted_preset_state(&params, "Preset A", false);
+        let tracker = PresetDirtyTracker::new(params.clone());
+        assert_eq!(
+            tracker.sync_on_editor_open(),
+            ("Preset A".to_string(), false)
+        );
+        assert!(params.preset_has_baseline.load(Ordering::Acquire));
+
+        // Simulate in-place DAW setState restoring a different clean preset ("Preset B").
+        {
+            let mut guard = params.macro_names.lock().unwrap();
+            guard[0] = "PRESET B MACRO".to_string();
+        }
+        params.current_preset_name.set("Preset B".to_string());
+        params.preset_dirty.set(false);
+
+        assert!(!params.preset_has_baseline.load(Ordering::Acquire));
+        assert!(
+            !tracker.check_dirty_now(),
+            "stale Preset A baseline must not falsely mark Preset B dirty"
+        );
+
+        // Reopening captures Preset B's baseline cleanly; subsequent edits mark Preset B dirty.
+        let reopened = PresetDirtyTracker::new(params.clone());
+        assert_eq!(
+            reopened.sync_on_editor_open(),
+            ("Preset B".to_string(), false)
+        );
+        {
+            let mut guard = params.macro_names.lock().unwrap();
+            guard[0] = "EDITED B".to_string();
+        }
+        assert!(reopened.check_dirty_now());
+        assert_eq!(
+            crate::presets::read_persisted_preset_state(&params),
+            ("Preset B".to_string(), true)
+        );
+    }
 }
