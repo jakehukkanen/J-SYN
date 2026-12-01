@@ -57,6 +57,7 @@ pub(crate) struct ModUiState {
     external_dirs_dirty: AtomicBool,
     pending_preset_name: Mutex<Option<String>>,
     pending_patch: Mutex<Option<(crate::presets::JSynPatch, String)>>,
+    preset_dirty: super::preset_dirty::PresetDirtyTracker,
     wt_load_gen: [AtomicU64; 4],
     pending_wt_custom: [AtomicU64; 4],
     drop_rects: Mutex<Box<[(f32, f32, f32, f32, u8); NUM_MOD_DESTS]>>,
@@ -75,6 +76,7 @@ impl ModUiState {
         #[cfg(feature = "ui-inspector")]
         let inspector_param_ids = super::inspector_bridge::build_param_id_map(&params);
         let initial_mask = Self::compute_enabled_mask(&params);
+        let preset_dirty = super::preset_dirty::PresetDirtyTracker::new(params.clone());
         Self {
             params,
             telemetry,
@@ -101,6 +103,7 @@ impl ModUiState {
             external_dirs_dirty: AtomicBool::new(false),
             pending_preset_name: Mutex::new(None),
             pending_patch: Mutex::new(None),
+            preset_dirty,
             wt_load_gen: std::array::from_fn(|_| AtomicU64::new(0)),
             pending_wt_custom: std::array::from_fn(|_| AtomicU64::new(0)),
             drop_rects: Mutex::new(Box::new([(0.0, 0.0, 0.0, 0.0, UNSET_U8); NUM_MOD_DESTS])),
@@ -213,6 +216,22 @@ impl ModUiState {
 
     pub fn take_pending_patch(&self) -> Option<(crate::presets::JSynPatch, String)> {
         self.pending_patch.lock().ok().and_then(|mut g| g.take())
+    }
+
+    pub fn capture_preset_baseline(&self) {
+        self.preset_dirty.capture_baseline();
+    }
+
+    pub fn clear_preset_baseline(&self) {
+        self.preset_dirty.clear_baseline();
+    }
+
+    pub fn sync_preset_on_editor_open(&self) -> (String, bool) {
+        self.preset_dirty.sync_on_editor_open()
+    }
+
+    pub fn poll_preset_dirty_frame(&self) -> bool {
+        self.preset_dirty.poll_frame()
     }
 
     pub fn next_wt_load_gen(&self, osc_idx: usize) -> u64 {
@@ -1058,6 +1077,9 @@ pub(crate) fn mount_ui_frame_sync(cx: &mut Context, mod_ui: Arc<ModUiState>) {
             }
             if mod_ui.poll_external_sync_changed() {
                 cx.emit(UiEvent::SyncExternalState);
+            }
+            if mod_ui.poll_preset_dirty_frame() {
+                cx.emit(UiEvent::PresetDirtyChanged);
             }
             if let Some((scroll_entity, dy)) =
                 mod_ui.fx_drag.edge_scroll_target(cx.scale_factor())

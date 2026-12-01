@@ -82,7 +82,7 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
                 cx,
                 move |cx| {
                     HStack::new(cx, move |cx| {
-                        build_dropdown_trigger_labels(cx, UiData::current_preset_name);
+                        build_dropdown_trigger_labels(cx, UiData::current_preset_display_name);
                     })
                     .width(Stretch(1.0))
                     .height(Stretch(1.0))
