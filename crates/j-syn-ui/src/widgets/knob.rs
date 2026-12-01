@@ -270,7 +270,7 @@ impl RotaryKnob {
 
     #[cfg(feature = "ui-inspector")]
     pub fn inspector_text(&self) -> String {
-        let norm = self.param_base.unmodulated_normalized_value();
+        let norm = self.param_base.modulated_normalized_value();
         self.format_norm_value(norm, None)
     }
 

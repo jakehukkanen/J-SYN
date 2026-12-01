@@ -54,7 +54,8 @@ JSON
 cd "${REPO_ROOT}"
 
 for fmt in clap vst3; do
-    echo "=== Running J-SYN pluginchamber scenarios (${fmt^^}) ==="
+    fmt_upper="$(printf '%s' "${fmt}" | tr '[:lower:]' '[:upper:]')"
+    echo "=== Running J-SYN pluginchamber scenarios (${fmt_upper}) ==="
     for scen in "${SCENARIOS[@]}"; do
         if [[ "${fmt}" == "clap" ]]; then
             target_scen="${scen}"
