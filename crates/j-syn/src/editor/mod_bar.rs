@@ -1235,6 +1235,21 @@ mod tests {
         let t4 = ui.frame_sync_token();
         assert_ne!(t4, t3, "active drag tick must advance frame_sync_token");
         assert_eq!(t4, ui.frame_sync_token(), "token must stabilize after changes");
+
+        // Editing a clean named preset advances frame_sync_token via preset_dirty_rev once.
+        crate::presets::set_persisted_preset_state(&params, "FrameSyncPreset", false);
+        ui.capture_preset_baseline();
+        assert_eq!(t4, ui.frame_sync_token(), "clean baseline must not advance token");
+        assert!(!ui.poll_preset_dirty_changed());
+        {
+            let mut guard = params.macro_names.lock().unwrap();
+            guard[0] = "EDITED".to_string();
+        }
+        let t5 = ui.frame_sync_token();
+        assert_ne!(t5, t4, "dirty transition must advance frame_sync_token");
+        assert!(ui.poll_preset_dirty_changed());
+        assert!(!ui.poll_preset_dirty_changed());
+        assert_eq!(t5, ui.frame_sync_token(), "token must stabilize once dirty");
     }
 }
 

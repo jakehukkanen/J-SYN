@@ -58,7 +58,7 @@ instance_id = "jsyn"
 selector = "text:Test Preset[0]"
 expect_visible = true
 
-# Modify a parameter (OSC 1 Enabled -> Off) and wait >6 frames for dirty poll
+# Modify a parameter (OSC 1 Enabled -> Off) and let frame sync detect dirty state
 [[steps]]
 action = "set_param"
 instance_id = "jsyn"
