@@ -199,7 +199,7 @@ impl Model for UiShellState {
 /// Builds the shared floating value tooltip overlay inside the root `VStack`.
 pub fn build_tooltip_overlay(cx: &mut Context, window_w: f32, window_h: f32) {
     let wrap_w = tokens::TOOLTIP_WRAP_W.min((window_w - 8.0).max(80.0));
-    HStack::new(cx, |cx| {
+    let handle = HStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
             bold_label(cx, UiShellState::tooltip.map(|tt| tt.text.clone()), "knob-tooltip-text")
                 .width(Auto)
@@ -236,6 +236,10 @@ pub fn build_tooltip_overlay(cx: &mut Context, window_w: f32, window_h: f32) {
     .z_index(300)
     .display(UiShellState::tooltip.map(|tt| tt.visible))
     .hoverable(false);
+    #[cfg(feature = "ui-inspector")]
+    let _ = handle.name("tooltip");
+    #[cfg(not(feature = "ui-inspector"))]
+    let _ = handle;
 }
 
 /// macOS `baseview` resize workaround: notifies the `baseview_state` NSView via

@@ -425,6 +425,15 @@ pub fn build_standalone_fx_shell<Params, FEnabled, FBody>(
     .height(Stretch(1.0));
 }
 
+#[cfg(feature = "ui-inspector")]
+#[derive(Lens)]
+struct StandaloneInspectorModel {
+    client: Arc<std::sync::Mutex<crate::inspector::InspectorClient>>,
+}
+
+#[cfg(feature = "ui-inspector")]
+impl Model for StandaloneInspectorModel {}
+
 /// Creates a standalone FX `Vizia` editor that always syncs to the shared `standalone-fx.json`
 /// theme & UI scale when the plugin window is opened.
 pub fn create_standalone_fx_editor<F>(
@@ -434,10 +443,64 @@ pub fn create_standalone_fx_editor<F>(
 where
     F: Fn(&mut Context, Arc<dyn GuiContext>, ThemePalette, u32) + Send + Sync + 'static,
 {
-    create_vizia_editor(editor_state, ViziaTheming::Builtin, move |cx, gui_context| {
+    #[cfg(feature = "ui-inspector")]
+    let parent_window_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    #[cfg(feature = "ui-inspector")]
+    let parent_window_id_ui = parent_window_id.clone();
+
+    let editor = create_vizia_editor(editor_state, ViziaTheming::Builtin, move |cx, gui_context| {
         let cfg = StandaloneFxConfig::load();
         let initial_scale_pct = cfg.ui_scale.clamp(85, 200);
         let initial_theme = theme::find_theme_by_name(&cfg.theme);
         build_ui(cx, gui_context, initial_theme, initial_scale_pct);
-    })
+
+        #[cfg(feature = "ui-inspector")]
+        {
+            let client = Arc::new(std::sync::Mutex::new(
+                crate::inspector::InspectorClient::new(
+                    "com.jakehukkanen.j-syn.standalone-fx",
+                    parent_window_id_ui.clone(),
+                ),
+            ));
+            StandaloneInspectorModel {
+                client: client.clone(),
+            }
+            .build(cx);
+            let client_bind = client;
+            Binding::new(
+                cx,
+                StandaloneInspectorModel::client.map(|c| {
+                    c.lock().map(|mut insp| insp.poll_requests()).unwrap_or(0)
+                }),
+                move |cx, _| {
+                    let (reqs, win_id) = match client_bind.lock() {
+                        Ok(mut insp) => (insp.take_pending_requests(), insp.parent_window_id()),
+                        Err(_) => return,
+                    };
+                    if reqs.is_empty() {
+                        return;
+                    }
+                    let empty_params = std::collections::HashMap::new();
+                    let snap = crate::inspector::dump_vizia_tree(
+                        cx,
+                        "com.jakehukkanen.j-syn.standalone-fx",
+                        win_id,
+                        &empty_params,
+                        &|_, _| None,
+                        Vec::new(),
+                    );
+                    if let Ok(mut insp) = client_bind.lock() {
+                        for req_id in reqs {
+                            insp.send_snapshot(req_id, snap.clone());
+                        }
+                    }
+                },
+            );
+        }
+    });
+
+    #[cfg(feature = "ui-inspector")]
+    let editor = crate::inspector::wrap_editor(editor, parent_window_id);
+
+    editor
 }

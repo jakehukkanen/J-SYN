@@ -1,0 +1,40 @@
+name = "j_syn_pr43_standalone_scale_sync"
+description = "PR #43 Check C: Standalone FX j-ott honors standalone-fx.json ui_scale=150 via deferred SyncInitialScale resize."
+
+[[steps]]
+action = "load_plugin"
+path = "target/bundled/j-ott.clap"
+instance_id = "ott_scaled"
+
+[[steps]]
+action = "open_gui"
+instance_id = "ott_scaled"
+scale = 1.0
+
+[[steps]]
+action = "step"
+instance_id = "ott_scaled"
+ms = 500.0
+fps = 60.0
+realtime_pacing = true
+
+# standalone_fx_window_size(FxType::Ott) = (224, 306) -> at 150% scale = (336, 459)
+[[steps]]
+action = "assert_window_size"
+instance_id = "ott_scaled"
+width = 336
+height = 459
+
+[[steps]]
+action = "assert_ui_lint_clean"
+instance_id = "ott_scaled"
+fail_on_warnings = true
+
+[[steps]]
+action = "screenshot"
+instance_id = "ott_scaled"
+id = "ott_150"
+
+[[steps]]
+action = "assert_not_blank"
+screenshot_id = "ott_150"

@@ -49,6 +49,12 @@ impl ModSourcePill {
         })
     }
 
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub(crate) fn inspector_source(&self) -> ModMatrixSource {
+        self.source
+    }
+
     fn subtab_for_source(src: ModMatrixSource) -> Option<ModSeqSubTab> {
         match src {
             ModMatrixSource::ModSeq1 => Some(ModSeqSubTab::MSeq(0)),

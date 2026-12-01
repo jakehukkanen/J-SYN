@@ -258,7 +258,7 @@ pub(crate) fn build_wavetable_dropdown(
 ) -> Handle<'_, HStack> {
     HStack::new(cx, move |cx| {
         let p_trigger = params.clone();
-        Dropdown::new(
+        let dd = Dropdown::new(
             cx,
             move |cx| {
                 let p_label = p_trigger.clone();
@@ -343,8 +343,19 @@ pub(crate) fn build_wavetable_dropdown(
                     );
                 });
             },
-        )
-        .width(Stretch(1.0))
-        .height(Stretch(1.0));
+        );
+        let dd = dd.width(Stretch(1.0)).height(Stretch(1.0));
+        #[cfg(feature = "ui-inspector")]
+        {
+            const OSC_WT_DROPDOWN_IDS: [&str; 4] = [
+                "osc1_wt_dropdown",
+                "osc2_wt_dropdown",
+                "osc3_wt_dropdown",
+                "osc4_wt_dropdown",
+            ];
+            let _ = dd.name(OSC_WT_DROPDOWN_IDS[osc_idx.min(3)]);
+        }
+        #[cfg(not(feature = "ui-inspector"))]
+        let _ = dd;
     })
 }

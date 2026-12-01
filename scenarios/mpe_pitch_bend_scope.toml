@@ -1,0 +1,81 @@
+name = "j_syn_mpe_pitch_bend_scope"
+description = "Verifies MPE per-voice pitch bend (+2 st on A4 -> ~493.88 Hz) and live GUI meter/scope animation."
+
+[[steps]]
+action = "load_plugin"
+path = "target/bundled/j-syn.clap"
+instance_id = "jsyn"
+
+[[steps]]
+action = "open_gui"
+instance_id = "jsyn"
+scale = 1.0
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 1500.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "set_param"
+instance_id = "jsyn"
+param_id = "1079631590"
+normalized = 1.0
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 80.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "screenshot"
+instance_id = "jsyn"
+id = "before_note"
+
+[[steps]]
+action = "assert_not_blank"
+screenshot_id = "before_note"
+
+# MPE note A4 (440 Hz) + 2 semitones bend on Member Channel 2 -> ~493.88 Hz
+[[steps]]
+action = "send_mpe_note"
+instance_id = "jsyn"
+channel = 2
+note = 69
+velocity = 0.9
+bend_st = 2.0
+bend_range_st = 48.0
+slide = 0.6
+pressure = 0.7
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 250.0
+fps = 60.0
+realtime_pacing = true
+tempo_bpm = 120.0
+playing = true
+
+[[steps]]
+action = "assert_audio"
+instance_id = "jsyn"
+expect_finite = true
+expect_silent = false
+min_fundamental_hz = 485.0
+max_fundamental_hz = 502.0
+
+[[steps]]
+action = "screenshot"
+instance_id = "jsyn"
+id = "after_note"
+
+[[steps]]
+action = "assert_pixel_diff"
+before_id = "before_note"
+after_id = "after_note"
+min_changed_pixels = 50

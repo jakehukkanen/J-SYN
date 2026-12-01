@@ -88,6 +88,12 @@ impl WavetableScope {
             });
         })
     }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub(crate) fn inspector_osc_idx(&self) -> usize {
+        self.osc_idx
+    }
 }
 
 impl View for WavetableScope {

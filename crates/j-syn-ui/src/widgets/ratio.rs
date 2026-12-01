@@ -33,6 +33,8 @@ const RATIO_COARSE_STEPS: [f32; 35] = [
 /// dragging the right half steps fractional `0.10` (`Shift`: `0.01`, `Shift+Alt`: `0.001`).
 pub struct RatioDragBox {
     param_base: ParamWidgetBase,
+    #[cfg(feature = "ui-inspector")]
+    param_ptr: nih_plug::prelude::ParamPtr,
     osc_idx: usize,
     hovered: bool,
     drag_active: bool,
@@ -62,8 +64,12 @@ impl RatioDragBox {
         P: Param + 'static,
         FMap: Fn(&Params) -> &P + Copy + 'static,
     {
+        #[cfg(feature = "ui-inspector")]
+        let param_ptr = params.map(move |p| params_to_param(p).as_ptr()).get(cx);
         Self {
             param_base: ParamWidgetBase::new(cx, params.clone(), params_to_param),
+            #[cfg(feature = "ui-inspector")]
+            param_ptr,
             osc_idx,
             hovered: false,
             drag_active: false,
@@ -108,6 +114,19 @@ impl RatioDragBox {
         })
         .class("inline-pill")
         .class("stk-pill")
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_param_ptr(&self) -> nih_plug::prelude::ParamPtr {
+        self.param_ptr
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn inspector_text(&self) -> String {
+        self.param_base
+            .normalized_value_to_string(self.param_base.modulated_normalized_value(), true)
+            .replace(" ×", "×")
     }
 
     #[inline]

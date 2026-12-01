@@ -60,6 +60,10 @@ pub(crate) struct ModUiState {
     wt_load_gen: [AtomicU64; 4],
     pending_wt_custom: [AtomicU64; 4],
     drop_rects: Mutex<Box<[(f32, f32, f32, f32, u8); NUM_MOD_DESTS]>>,
+    #[cfg(feature = "ui-inspector")]
+    inspector: Mutex<j_syn_ui::inspector::InspectorClient>,
+    #[cfg(feature = "ui-inspector")]
+    inspector_param_ids: std::collections::HashMap<nih_plug::prelude::ParamPtr, String>,
 }
 
 impl ModUiState {
@@ -68,6 +72,8 @@ impl ModUiState {
         telemetry: Arc<ModUiTelemetry>,
         fx_swap_queue: Arc<FxEngineSwapQueue>,
     ) -> Self {
+        #[cfg(feature = "ui-inspector")]
+        let inspector_param_ids = super::inspector_bridge::build_param_id_map(&params);
         let initial_mask = Self::compute_enabled_mask(&params);
         Self {
             params,
@@ -98,6 +104,76 @@ impl ModUiState {
             wt_load_gen: std::array::from_fn(|_| AtomicU64::new(0)),
             pending_wt_custom: std::array::from_fn(|_| AtomicU64::new(0)),
             drop_rects: Mutex::new(Box::new([(0.0, 0.0, 0.0, 0.0, UNSET_U8); NUM_MOD_DESTS])),
+            #[cfg(feature = "ui-inspector")]
+            inspector: Mutex::new(j_syn_ui::inspector::InspectorClient::new(
+                <crate::JSynPlugin as nih_plug::prelude::ClapPlugin>::CLAP_ID,
+                Arc::new(AtomicU32::new(0)),
+            )),
+            #[cfg(feature = "ui-inspector")]
+            inspector_param_ids,
+        }
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn with_parent_window_id(mut self, parent_window_id: Arc<AtomicU32>) -> Self {
+        self.inspector = Mutex::new(j_syn_ui::inspector::InspectorClient::new(
+            <crate::JSynPlugin as nih_plug::prelude::ClapPlugin>::CLAP_ID,
+            parent_window_id,
+        ));
+        self
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn active_drop_rects(&self) -> Vec<(ModDestination, (f32, f32, f32, f32))> {
+        if self.active_view_mode.load(Ordering::Relaxed) != 0 {
+            return Vec::new();
+        }
+        let active_tab = self.active_bottom_tab.load(Ordering::Relaxed);
+        let Ok(rects) = self.drop_rects.lock() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (idx, &(rx, ry, rw, rh, tag)) in rects.iter().enumerate() {
+            if rw <= 1.0 || rh <= 1.0 {
+                continue;
+            }
+            if tag != 0 && tag != active_tab {
+                continue;
+            }
+            if let Some(dest) = ModDestination::from_index(idx) {
+                out.push((dest, (rx, ry, rw, rh)));
+            }
+        }
+        out
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn poll_inspector_tick(&self) -> u64 {
+        self.inspector
+            .lock()
+            .map(|mut insp| insp.poll_requests())
+            .unwrap_or(0)
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn service_inspector_requests(&self, cx: &mut Context) {
+        let (requests, parent_window_id) = match self.inspector.lock() {
+            Ok(mut insp) => (insp.take_pending_requests(), insp.parent_window_id()),
+            Err(_) => return,
+        };
+        if requests.is_empty() {
+            return;
+        }
+        let snapshot = super::inspector_bridge::dump_j_syn_tree(
+            cx,
+            self,
+            parent_window_id,
+            &self.inspector_param_ids,
+        );
+        if let Ok(mut insp) = self.inspector.lock() {
+            for req_id in requests {
+                insp.send_snapshot(req_id, snapshot.clone());
+            }
         }
     }
 
@@ -293,6 +369,8 @@ impl ModUiState {
             external_sync_rev: self.external_sync_rev.load(Ordering::Acquire),
             enabled_mask: Self::compute_enabled_mask(&self.params),
             drag_scroll_tick: self.drag_scroll_tick.load(Ordering::Relaxed),
+            #[cfg(feature = "ui-inspector")]
+            inspector_req_tick: self.poll_inspector_tick(),
         }
     }
 
@@ -924,13 +1002,15 @@ pub(crate) struct FrameSyncToken {
     pub external_sync_rev: u64,
     pub enabled_mask: u64,
     pub drag_scroll_tick: u64,
+    #[cfg(feature = "ui-inspector")]
+    pub inspector_req_tick: u64,
 }
 
 pub(crate) use super::mod_pill::ModSourcePill;
 
 /// Zero-sized, non-hoverable per-window view whose `draw()` runs at 60 Hz on the UI thread in
 /// `vizia_baseview` to drain retired FX engines and tick drag auto-scroll while dragging.
-struct FrameSyncView {
+pub(super) struct FrameSyncView {
     mod_ui: Arc<ModUiState>,
 }
 
@@ -984,6 +1064,8 @@ pub(crate) fn mount_ui_frame_sync(cx: &mut Context, mod_ui: Arc<ModUiState>) {
             {
                 cx.emit_to(scroll_entity, WindowEvent::MouseScroll(0.0, dy));
             }
+            #[cfg(feature = "ui-inspector")]
+            mod_ui.service_inspector_requests(cx);
         },
     );
 }

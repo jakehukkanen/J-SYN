@@ -21,6 +21,8 @@ use super::{
 /// Skeuomorphic 3D rotary knob widget rendered via `femtovg` (`vizia::vg`).
 pub struct RotaryKnob {
     param_base: ParamWidgetBase,
+    #[cfg(feature = "ui-inspector")]
+    param_ptr: nih_plug::prelude::ParamPtr,
     drag_active: bool,
     drag_state: Option<DragState>,
     mod_depth_drag: Option<ModDepthDrag>,
@@ -221,8 +223,12 @@ impl RotaryKnob {
         P: Param + 'static,
         FMap: Fn(&Params) -> &P + Copy + 'static,
     {
+        #[cfg(feature = "ui-inspector")]
+        let param_ptr = params.map(move |p| params_to_param(p).as_ptr()).get(cx);
         Self {
             param_base: ParamWidgetBase::new(cx, params.clone(), params_to_param),
+            #[cfg(feature = "ui-inspector")]
+            param_ptr,
             drag_active: false,
             drag_state: None,
             mod_depth_drag: None,
@@ -248,6 +254,30 @@ impl RotaryKnob {
                 });
             }),
         )
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_param_ptr(&self) -> nih_plug::prelude::ParamPtr {
+        self.param_ptr
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_enabled(&self) -> bool {
+        self.enabled_check.as_ref().is_none_or(|check| check())
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn inspector_text(&self) -> String {
+        let norm = self.param_base.modulated_normalized_value();
+        self.format_norm_value(norm, None)
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_mod_dest(&self) -> Option<ModDestination> {
+        self.mod_binding.as_ref().map(|m| m.dest)
     }
 
     fn format_norm_value(&self, norm: f32, mod_offset: Option<f32>) -> String {

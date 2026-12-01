@@ -37,6 +37,8 @@ fn format_inline_value(raw: String) -> String {
 /// Clickable / draggable compact pill for discrete Enum/Int or continuous parameters (with optional modulation bar).
 pub struct ParamStepPill {
     param_base: ParamWidgetBase,
+    #[cfg(feature = "ui-inspector")]
+    param_ptr: nih_plug::prelude::ParamPtr,
     num_steps: usize,
     click_cycles: bool,
     right_click_opens_menu: bool,
@@ -164,6 +166,20 @@ impl ParamStepPill {
         }
     }
 
+    #[cfg(feature = "ui-inspector")]
+    #[inline]
+    pub fn inspector_param_ptr(&self) -> nih_plug::prelude::ParamPtr {
+        self.param_ptr
+    }
+
+    #[cfg(feature = "ui-inspector")]
+    pub fn inspector_text(&self) -> String {
+        format_inline_value(
+            self.param_base
+                .normalized_value_to_string(self.param_base.modulated_normalized_value(), true),
+        )
+    }
+
     fn emit_tooltip(&self, cx: &mut EventContext) {
         if let Some(text) = self.format_tooltip_text() {
             emit_widget_tooltip(cx, text);
@@ -215,8 +231,12 @@ impl ParamStepPill {
         } else {
             "compact-pill"
         };
+        #[cfg(feature = "ui-inspector")]
+        let param_ptr = params.map(move |p| params_to_param(p).as_ptr()).get(cx);
         Self {
             param_base: ParamWidgetBase::new(cx, params.clone(), params_to_param),
+            #[cfg(feature = "ui-inspector")]
+            param_ptr,
             num_steps: num_steps.max(2),
             click_cycles,
             right_click_opens_menu,
