@@ -66,7 +66,7 @@ pub(crate) struct ModUiState {
     last_preset_dirty_rev: AtomicU64,
     drag_scroll_tick: AtomicU64,
     external_dirs_dirty: AtomicBool,
-    pending_preset_name: Mutex<Option<String>>,
+    pending_preset_saved: Mutex<Option<(String, Option<std::path::PathBuf>)>>,
     pending_patch: Mutex<Option<PendingPatchLoad>>,
     preset_load_gen: AtomicU64,
     preset_dirty: super::preset_dirty::PresetDirtyTracker,
@@ -117,7 +117,7 @@ impl ModUiState {
             last_preset_dirty_rev: AtomicU64::new(0),
             drag_scroll_tick: AtomicU64::new(0),
             external_dirs_dirty: AtomicBool::new(false),
-            pending_preset_name: Mutex::new(None),
+            pending_preset_saved: Mutex::new(None),
             pending_patch: Mutex::new(None),
             preset_load_gen: AtomicU64::new(0),
             preset_dirty,
@@ -202,10 +202,13 @@ impl ModUiState {
         }
     }
 
-    pub fn notify_external_sync(&self, preset_name: Option<String>) {
-        if let Some(name) = preset_name {
-            if let Ok(mut guard) = self.pending_preset_name.lock() {
-                *guard = Some(name);
+    pub fn notify_external_sync(
+        &self,
+        preset_saved: Option<(String, Option<std::path::PathBuf>)>,
+    ) {
+        if let Some(saved) = preset_saved {
+            if let Ok(mut guard) = self.pending_preset_saved.lock() {
+                *guard = Some(saved);
             }
         }
         self.external_dirs_dirty.store(true, Ordering::Release);
@@ -222,8 +225,8 @@ impl ModUiState {
         self.external_dirs_dirty.swap(false, Ordering::AcqRel)
     }
 
-    pub fn take_pending_preset_name(&self) -> Option<String> {
-        self.pending_preset_name
+    pub fn take_pending_preset_saved(&self) -> Option<(String, Option<std::path::PathBuf>)> {
+        self.pending_preset_saved
             .lock()
             .ok()
             .and_then(|mut g| g.take())
@@ -1270,11 +1273,20 @@ mod tests {
         assert!(ui.take_pending_wt_custom(0).is_none());
 
         // Directory/config sync sets external_dirs_dirty explicitly
-        ui.notify_external_sync(Some("Saved".to_string()));
+        ui.notify_external_sync(Some((
+            "Saved".to_string(),
+            Some(std::path::PathBuf::from("/tmp/Saved.json")),
+        )));
         assert!(ui.poll_external_sync_changed());
         assert!(ui.take_external_dirs_dirty());
         assert!(!ui.take_external_dirs_dirty());
-        assert_eq!(ui.take_pending_preset_name().as_deref(), Some("Saved"));
+        assert_eq!(
+            ui.take_pending_preset_saved(),
+            Some((
+                "Saved".to_string(),
+                Some(std::path::PathBuf::from("/tmp/Saved.json")),
+            ))
+        );
     }
 
     #[test]

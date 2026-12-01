@@ -4,7 +4,7 @@
 
 use std::cell::UnsafeCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -467,6 +467,8 @@ pub struct FxEngineSwapQueue {
     garbage_consumer_lock: Mutex<()>,
     provision_mask: [AtomicU32; NUM_FX_BUSES],
     sample_rate_bits: AtomicU32,
+    commit_paused: AtomicBool,
+    fadeout_paused: AtomicBool,
 }
 
 impl FxEngineSwapQueue {
@@ -478,7 +480,27 @@ impl FxEngineSwapQueue {
             garbage_consumer_lock: Mutex::new(()),
             provision_mask: std::array::from_fn(|_| AtomicU32::new(0)),
             sample_rate_bits: AtomicU32::new(sample_rate.max(1_000.0).to_bits()),
+            commit_paused: AtomicBool::new(false),
+            fadeout_paused: AtomicBool::new(false),
         }
+    }
+
+    /// Non-RT: pauses audio-thread swap draining while a preset commit is staging new FX engines.
+    #[inline]
+    pub fn set_commit_paused(&self, paused: bool) {
+        self.commit_paused.store(paused, Ordering::Release);
+    }
+
+    /// Audio thread (wait-free): pauses swap draining while the previous preset is fading out.
+    #[inline]
+    pub fn set_fadeout_paused(&self, paused: bool) {
+        self.fadeout_paused.store(paused, Ordering::Release);
+    }
+
+    /// Audio thread (wait-free): returns `true` when queued FX swaps may be installed immediately.
+    #[inline]
+    pub fn is_rt_drain_allowed(&self) -> bool {
+        !self.commit_paused.load(Ordering::Acquire) && !self.fadeout_paused.load(Ordering::Acquire)
     }
 
     #[inline]

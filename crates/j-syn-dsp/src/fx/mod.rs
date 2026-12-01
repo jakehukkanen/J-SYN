@@ -565,6 +565,9 @@ impl FxRackState {
 
     #[inline]
     fn drain_swap_commands(&mut self, telemetry: Option<&ModUiTelemetry>) {
+        if !self.swap_queue.is_rt_drain_allowed() {
+            return;
+        }
         while self.swap_queue.can_retire() {
             let Some(cmd) = self.swap_queue.try_pop_cmd() else {
                 break;

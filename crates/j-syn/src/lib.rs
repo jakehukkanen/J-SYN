@@ -80,11 +80,21 @@ enum PresetTransition {
     FadingIn { pos: usize, len: usize },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SampleTransitionAction {
+    Continue {
+        is_fading_out: bool,
+        refresh_tables: bool,
+    },
+    HoldSilence,
+}
+
 pub struct JSynPlugin {
     params: Arc<JSynPluginParams>,
     engine: Box<SynthEngine>,
     wavetable_bank: Arc<WavetableBank>,
     scratch_params: Box<SynthParams>,
+    staging_params: Box<SynthParams>,
     provision_worker: Option<FxProvisionWorker>,
     last_preset_load_epoch: u64,
     preset_fade_samples: usize,
@@ -106,6 +116,7 @@ impl Default for JSynPlugin {
             engine: Box::new(SynthEngine::new(44100.0)),
             wavetable_bank: Arc::new(WavetableBank::new()),
             scratch_params: Box::new(SynthParams::default()),
+            staging_params: Box::new(SynthParams::default()),
             provision_worker: None,
             last_preset_load_epoch: 0,
             preset_fade_samples: 132, // ~3 ms at 44.1 kHz
@@ -117,13 +128,133 @@ impl Default for JSynPlugin {
 
 impl JSynPlugin {
     #[inline]
-    fn refresh_wt_choices(&mut self) {
-        self.last_wt_choices = [
+    fn read_wt_choices(&self) -> [WavetableChoice; 4] {
+        [
             self.params.oscs[0].wt_select.value(),
             self.params.oscs[1].wt_select.value(),
             self.params.oscs[2].wt_select.value(),
             self.params.oscs[3].wt_select.value(),
-        ];
+        ]
+    }
+
+    #[inline]
+    fn refresh_wt_choices(&mut self) {
+        self.last_wt_choices = self.read_wt_choices();
+    }
+
+    /// Populates `staging_params` and swaps it into `scratch_params` only if no preset commit
+    /// started or completed mid-snapshot (wait-free seqlock), eliminating torn parameter reads.
+    fn populate_scratch_params_if_consistent(&mut self, tempo_bpm: f32) -> bool {
+        let epoch_before = self.params.preset_load_epoch.load(Ordering::Acquire);
+        if self.params.preset_loading.load(Ordering::Acquire) {
+            return false;
+        }
+        let next_choices = self.read_wt_choices();
+        Self::populate_synth_params_into(&self.params, &mut self.staging_params, tempo_bpm);
+        std::sync::atomic::fence(Ordering::Acquire);
+        if self.params.preset_loading.load(Ordering::Acquire)
+            || self.params.preset_load_epoch.load(Ordering::Acquire) != epoch_before
+        {
+            return false;
+        }
+        std::mem::swap(&mut self.scratch_params, &mut self.staging_params);
+        self.last_wt_choices = next_choices;
+        true
+    }
+
+    /// Block-entry transition state sync: freezes `scratch_params` and FX swap draining during
+    /// `preset_loading` or `FadingOut`, and starts/reverses fade-out when `preset_load_epoch` advances.
+    #[inline]
+    fn begin_process_block_transition(&mut self, tempo_bpm: f32) {
+        let loading = self.params.preset_loading.load(Ordering::Acquire);
+        let epoch = self.params.preset_load_epoch.load(Ordering::Acquire);
+        if !loading && epoch != self.last_preset_load_epoch {
+            match self.preset_transition {
+                PresetTransition::Steady => {
+                    self.preset_transition = PresetTransition::FadingOut {
+                        pos: 0,
+                        len: self.preset_fade_samples,
+                    };
+                }
+                PresetTransition::FadingIn { pos, len } => {
+                    // Rapid back-to-back preset switch: reverse smoothly from current fade-in gain.
+                    let start_pos = len.saturating_sub(pos);
+                    self.preset_transition = PresetTransition::FadingOut {
+                        pos: start_pos,
+                        len,
+                    };
+                }
+                PresetTransition::FadingOut { .. } => {}
+            }
+        }
+
+        let is_fading_out = matches!(self.preset_transition, PresetTransition::FadingOut { .. });
+        self.engine.fx_swap_queue().set_fadeout_paused(is_fading_out);
+
+        if !loading && !is_fading_out {
+            let _ = self.populate_scratch_params_if_consistent(tempo_bpm);
+        }
+    }
+
+    /// Per-sample transition boundary handler: at zero gain (`FadingOut` completion), performs
+    /// `engine.reset()`, loads the complete new preset snapshot, re-enables FX swap draining, and
+    /// enters `FadingIn`.
+    #[inline]
+    fn advance_sample_transition(&mut self, tempo_bpm: f32) -> SampleTransitionAction {
+        if let PresetTransition::FadingOut { pos, len } = self.preset_transition {
+            if pos >= len {
+                if !self.params.preset_loading.load(Ordering::Acquire)
+                    && self.populate_scratch_params_if_consistent(tempo_bpm)
+                {
+                    self.last_preset_load_epoch =
+                        self.params.preset_load_epoch.load(Ordering::Acquire);
+                    self.engine.reset();
+                    self.engine.fx_swap_queue().set_fadeout_paused(false);
+                    self.preset_transition = PresetTransition::FadingIn {
+                        pos: 0,
+                        len: self.preset_fade_samples,
+                    };
+                    return SampleTransitionAction::Continue {
+                        is_fading_out: false,
+                        refresh_tables: true,
+                    };
+                }
+                // Another preset commit is actively in progress at zero gain: hold silence safely.
+                return SampleTransitionAction::HoldSilence;
+            }
+            return SampleTransitionAction::Continue {
+                is_fading_out: true,
+                refresh_tables: false,
+            };
+        }
+        SampleTransitionAction::Continue {
+            is_fading_out: false,
+            refresh_tables: false,
+        }
+    }
+
+    #[inline]
+    fn apply_transition_fade(&mut self, l: &mut f32, r: &mut f32) {
+        match &mut self.preset_transition {
+            PresetTransition::Steady => {}
+            PresetTransition::FadingOut { pos, len } => {
+                let denom = (*len).max(1) as f32;
+                let gain = (1.0 - (*pos as f32 / denom)).clamp(0.0, 1.0);
+                *l *= gain;
+                *r *= gain;
+                *pos += 1;
+            }
+            PresetTransition::FadingIn { pos, len } => {
+                let denom = (*len).max(1) as f32;
+                let gain = ((*pos + 1) as f32 / denom).clamp(0.0, 1.0);
+                *l *= gain;
+                *r *= gain;
+                *pos += 1;
+                if *pos >= *len {
+                    self.preset_transition = PresetTransition::Steady;
+                }
+            }
+        }
     }
 
     #[inline]
@@ -139,84 +270,91 @@ impl JSynPlugin {
         })
     }
     fn populate_scratch_params(&mut self, tempo_bpm: f32) {
-        let mod_matrix = nih_plug::util::permit_alloc(|| self.params.mod_matrix.snapshot());
-        let modseq_steps = nih_plug::util::permit_alloc(|| self.params.modseq_steps.snapshot());
+        Self::populate_synth_params_into(&self.params, &mut self.scratch_params, tempo_bpm);
+    }
+
+    fn populate_synth_params_into(
+        params: &JSynPluginParams,
+        sp: &mut SynthParams,
+        tempo_bpm: f32,
+    ) {
+        let mod_matrix = nih_plug::util::permit_alloc(|| params.mod_matrix.snapshot());
+        let modseq_steps = nih_plug::util::permit_alloc(|| params.modseq_steps.snapshot());
         let mut fx_rack_order =
-            nih_plug::util::permit_alloc(|| self.params.fx_rack_order.snapshot());
-        let active_masks = self.params.fx_active_masks();
+            nih_plug::util::permit_alloc(|| params.fx_rack_order.snapshot());
+        let active_masks = params.fx_active_masks();
         if !fx_rack_order.explicit || order_masks(&fx_rack_order) != active_masks {
             fx_rack_order.reconcile_with_active_mask(active_masks);
         }
 
-        let sp = &mut *self.scratch_params;
-        sp.master_gain = util::db_to_gain(self.params.master_volume_db.value());
-        sp.engine_mode = if self.params.hq_mode.value() {
+        sp.master_gain = util::db_to_gain(params.master_volume_db.value());
+        sp.engine_mode = if params.hq_mode.value() {
             EngineMode::Hq
         } else {
             EngineMode::Vintage2007
         };
-        sp.poly_mode = if self.params.mono_legato.value() {
+        sp.poly_mode = if params.mono_legato.value() {
             PolyMode::MonoLegato
         } else {
             PolyMode::Poly
         };
-        sp.glide_ms = self.params.glide_ms.value();
-        sp.pitch_bend_range = self.params.pitch_bend_range.value() as f32;
-        sp.mpe_enabled = self.params.mpe_enabled.value();
-        sp.mpe_pitch_bend_range = self.params.mpe_pitch_bend_range.value() as f32;
-        sp.amp_attack_s = self.params.amp_attack.value();
-        sp.amp_decay_s = self.params.amp_decay.value();
-        sp.amp_sustain = self.params.amp_sustain.value();
-        sp.amp_release_s = self.params.amp_release.value();
+        sp.glide_ms = params.glide_ms.value();
+        sp.pitch_bend_range = params.pitch_bend_range.value() as f32;
+        sp.mpe_enabled = params.mpe_enabled.value();
+        sp.mpe_pitch_bend_range = params.mpe_pitch_bend_range.value() as f32;
+        sp.amp_attack_s = params.amp_attack.value();
+        sp.amp_decay_s = params.amp_decay.value();
+        sp.amp_sustain = params.amp_sustain.value();
+        sp.amp_release_s = params.amp_release.value();
         for i in 0..4 {
-            sp.oscs[i] = self.params.oscs[i].to_dsp();
+            sp.oscs[i] = params.oscs[i].to_dsp();
         }
-        sp.noise = self.params.noise.to_dsp();
-        sp.filters[0] = self.params.filters[0].to_dsp();
-        sp.filters[1] = self.params.filters[1].to_dsp();
-        sp.routing = self.params.routing.to_dsp();
+        sp.noise = params.noise.to_dsp();
+        sp.filters[0] = params.filters[0].to_dsp();
+        sp.filters[1] = params.filters[1].to_dsp();
+        sp.routing = params.routing.to_dsp();
         for i in 0..j_syn_dsp::NUM_MOD_ENVS {
-            sp.mod_envs[i] = self.params.mod_envs[i].to_dsp();
+            sp.mod_envs[i] = params.mod_envs[i].to_dsp();
         }
-        let swing = self.params.modseq_swing.value();
+        let swing = params.modseq_swing.value();
         for i in 0..j_syn_dsp::NUM_MODSEQS {
-            sp.modseqs[i] = self.params.modseqs[i].to_dsp(swing);
+            sp.modseqs[i] = params.modseqs[i].to_dsp(swing);
         }
         sp.modseq_steps = modseq_steps;
         sp.mod_matrix = mod_matrix;
         for i in 0..8 {
-            sp.macros[i] = self.params.macros[i].value.value();
+            sp.macros[i] = params.macros[i].value.value();
         }
         populate_fx_bus(
             &mut sp.fx_bus_a,
-            &self.params.fx_slots,
-            self.params.bus_a_enabled.value(),
-            self.params.bus_a_muted.value(),
-            self.params.bus_a_level.value(),
-            self.params.bus_a_pan.value(),
+            &params.fx_slots,
+            params.bus_a_enabled.value(),
+            params.bus_a_muted.value(),
+            params.bus_a_level.value(),
+            params.bus_a_pan.value(),
         );
         populate_fx_bus(
             &mut sp.fx_bus_b,
-            &self.params.fx_bus_b.slots,
-            self.params.fx_bus_b.enabled.value(),
-            self.params.fx_bus_b.muted.value(),
-            self.params.fx_bus_b.level.value(),
-            self.params.fx_bus_b.pan.value(),
+            &params.fx_bus_b.slots,
+            params.fx_bus_b.enabled.value(),
+            params.fx_bus_b.muted.value(),
+            params.fx_bus_b.level.value(),
+            params.fx_bus_b.pan.value(),
         );
         populate_fx_bus(
             &mut sp.fx_bus_c,
-            &self.params.fx_bus_c.slots,
-            self.params.fx_bus_c.enabled.value(),
-            self.params.fx_bus_c.muted.value(),
-            self.params.fx_bus_c.level.value(),
-            self.params.fx_bus_c.pan.value(),
+            &params.fx_bus_c.slots,
+            params.fx_bus_c.enabled.value(),
+            params.fx_bus_c.muted.value(),
+            params.fx_bus_c.level.value(),
+            params.fx_bus_c.pan.value(),
         );
-        sp.fx_bus_topology = self.params.fx_bus_topology.value().into();
+        sp.fx_bus_topology = params.fx_bus_topology.value().into();
         sp.fx_rack_order = fx_rack_order;
-        sp.sub_bus = self.params.sub_bus.to_dsp();
+        sp.sub_bus = params.sub_bus.to_dsp();
         sp.tempo_bpm = tempo_bpm;
-        sp.dc_blocker = self.params.dc_blocker.value();
-        sp.master_limiter = self.params.master_limiter.value();
+        sp.dc_blocker = params.dc_blocker.value();
+        sp.master_limiter = params.master_limiter.value();
     }
 
     fn reload_persisted_wavetables(&self) {
@@ -229,8 +367,8 @@ impl JSynPlugin {
                 let bank = self.wavetable_bank.clone();
                 std::thread::spawn(move || {
                     if let Some(resolved) = crate::presets::resolve_wavetable_path(&path_str) {
-                        if let Ok(wt) = Wavetable::load_from_wav(&resolved) {
-                            bank.swap_custom(idx, Arc::new(wt));
+                        if let Ok(wt) = crate::presets::load_wavetable_cached(&resolved) {
+                            bank.swap_custom(idx, wt);
                         }
                     }
                 });
@@ -297,6 +435,7 @@ impl Plugin for JSynPlugin {
     fn reset(&mut self) {
         self.engine.reset();
         self.preset_transition = PresetTransition::Steady;
+        self.engine.fx_swap_queue().set_fadeout_paused(false);
     }
 
     fn process(
@@ -311,40 +450,7 @@ impl Plugin for JSynPlugin {
         }
 
         let tempo_bpm = context.transport().tempo.unwrap_or(120.0) as f32;
-        let loading = self.params.preset_loading.load(Ordering::Acquire);
-        let epoch = self.params.preset_load_epoch.load(Ordering::Acquire);
-        if !loading && epoch != self.last_preset_load_epoch {
-            match self.preset_transition {
-                PresetTransition::Steady => {
-                    self.preset_transition = PresetTransition::FadingOut {
-                        pos: 0,
-                        len: self.preset_fade_samples,
-                    };
-                }
-                PresetTransition::FadingIn { pos, len } => {
-                    // Rapid back-to-back preset switch: reverse smoothly from current fade-in gain.
-                    let start_pos = len.saturating_sub(pos);
-                    self.preset_transition = PresetTransition::FadingOut {
-                        pos: start_pos,
-                        len,
-                    };
-                }
-                PresetTransition::FadingOut { .. } => {}
-            }
-        }
-
-        // Freeze `scratch_params` and wavetable selection while a preset commit is in progress
-        // or while the previous preset is fading out for a clean reset.
-        if !loading
-            && matches!(
-                self.preset_transition,
-                PresetTransition::Steady | PresetTransition::FadingIn { .. }
-            )
-        {
-            self.populate_scratch_params(tempo_bpm);
-            self.refresh_wt_choices();
-        }
-
+        self.begin_process_block_transition(tempo_bpm);
         let mut guards = self.load_custom_table_guards();
 
         let channels = buffer.as_slice();
@@ -357,30 +463,22 @@ impl Plugin for JSynPlugin {
 
         let mut next_event = context.next_event();
         for sample_idx in 0..num_samples {
-            // Complete fade-out -> clean reset -> load complete new preset -> fade-in.
-            if let PresetTransition::FadingOut { pos, len } = self.preset_transition {
-                if pos >= len {
-                    if !self.params.preset_loading.load(Ordering::Acquire) {
-                        self.last_preset_load_epoch =
-                            self.params.preset_load_epoch.load(Ordering::Acquire);
-                        self.engine.reset();
-                        self.populate_scratch_params(tempo_bpm);
-                        self.refresh_wt_choices();
-                        guards = self.load_custom_table_guards();
-                        self.preset_transition = PresetTransition::FadingIn {
-                            pos: 0,
-                            len: self.preset_fade_samples,
-                        };
-                    } else {
-                        // Another preset commit started right at zero gain: hold silence safely.
-                        left[sample_idx] = 0.0;
-                        right[sample_idx] = 0.0;
-                        continue;
-                    }
+            let is_fading_out = match self.advance_sample_transition(tempo_bpm) {
+                SampleTransitionAction::HoldSilence => {
+                    left[sample_idx] = 0.0;
+                    right[sample_idx] = 0.0;
+                    continue;
                 }
-            }
-
-            let is_fading_out = matches!(self.preset_transition, PresetTransition::FadingOut { .. });
+                SampleTransitionAction::Continue {
+                    is_fading_out,
+                    refresh_tables,
+                } => {
+                    if refresh_tables {
+                        guards = self.load_custom_table_guards();
+                    }
+                    is_fading_out
+                }
+            };
             while let Some(event) = next_event {
                 if event.timing() as usize > sample_idx {
                     break;
@@ -491,27 +589,7 @@ impl Plugin for JSynPlugin {
             let (mut l, mut r) = self
                 .engine
                 .process_sample_with_tables(&self.scratch_params, tables);
-
-            match &mut self.preset_transition {
-                PresetTransition::Steady => {}
-                PresetTransition::FadingOut { pos, len } => {
-                    let denom = (*len).max(1) as f32;
-                    let gain = (1.0 - (*pos as f32 / denom)).clamp(0.0, 1.0);
-                    l *= gain;
-                    r *= gain;
-                    *pos += 1;
-                }
-                PresetTransition::FadingIn { pos, len } => {
-                    let denom = (*len).max(1) as f32;
-                    let gain = ((*pos + 1) as f32 / denom).clamp(0.0, 1.0);
-                    l *= gain;
-                    r *= gain;
-                    *pos += 1;
-                    if *pos >= *len {
-                        self.preset_transition = PresetTransition::Steady;
-                    }
-                }
-            }
+            self.apply_transition_fade(&mut l, &mut r);
 
             left[sample_idx] = l;
             right[sample_idx] = r;
@@ -807,57 +885,96 @@ mod tests {
         }
         assert!(peak_before > 0.05, "Voice should be audibly ringing");
 
-        // While `preset_loading == true`, mutating params must not affect `scratch_params`.
+        // 1. While `preset_loading == true` & `commit_paused == true`, mutating params and
+        //    queuing FX swaps must NOT affect `scratch_params` or drain into the live FX rack.
+        let swap_queue = plugin.engine.fx_swap_queue();
+        swap_queue.set_commit_paused(true);
         plugin.params.preset_loading.store(true, Ordering::Release);
+        let prev_master_gain = plugin.scratch_params.master_gain;
         Arc::get_mut(&mut plugin.params).unwrap().master_volume_db =
             FloatParam::new("Master", -60.0, FloatRange::Linear { min: -60.0, max: 6.0 });
-        let prev_master_gain = plugin.scratch_params.master_gain;
-        assert!(prev_master_gain > 0.1);
-        assert!(plugin.params.preset_loading.load(Ordering::Acquire));
+        swap_queue.provision_slot(0, 0, FxType::Ott, 1);
 
-        // Commit completes: advance epoch and clear `preset_loading`.
+        plugin.begin_process_block_transition(120.0);
+        assert!(
+            (plugin.scratch_params.master_gain - prev_master_gain).abs() < 1e-6,
+            "scratch_params must stay frozen while preset_loading is true"
+        );
+        assert!(
+            !swap_queue.is_rt_drain_allowed(),
+            "FX swaps must remain paused during preset_loading"
+        );
+
+        // 2. Commit completes: advance epoch and clear `preset_loading` / `commit_paused`.
         plugin
             .params
             .preset_load_epoch
             .fetch_add(1, Ordering::Release);
         plugin.params.preset_loading.store(false, Ordering::Release);
+        swap_queue.set_commit_paused(false);
 
-        // Simulate audio block transition: enter FadingOut, fade to 0, reset engine, enter FadingIn.
-        let epoch = plugin.params.preset_load_epoch.load(Ordering::Acquire);
-        assert_ne!(epoch, plugin.last_preset_load_epoch);
-        plugin.preset_transition = PresetTransition::FadingOut {
-            pos: 0,
-            len: plugin.preset_fade_samples,
-        };
+        // Next block enters FadingOut, holds `fadeout_paused` so FX swaps do NOT drain mid-fade.
+        plugin.begin_process_block_transition(120.0);
+        assert!(matches!(
+            plugin.preset_transition,
+            PresetTransition::FadingOut { pos: 0, len: 144 }
+        ));
+        assert!(
+            !swap_queue.is_rt_drain_allowed(),
+            "FX swaps must stay paused during FadingOut"
+        );
+        assert!(
+            (plugin.scratch_params.master_gain - prev_master_gain).abs() < 1e-6,
+            "scratch_params must remain on previous preset while fading out"
+        );
+
         let mut fade_tail = 0.0_f32;
         for _ in 0..plugin.preset_fade_samples {
+            assert_eq!(
+                plugin.advance_sample_transition(120.0),
+                SampleTransitionAction::Continue {
+                    is_fading_out: true,
+                    refresh_tables: false,
+                }
+            );
             let (mut l, mut r) = plugin
                 .engine
                 .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
-            if let PresetTransition::FadingOut { pos, len } = &mut plugin.preset_transition {
-                let gain = (1.0 - (*pos as f32 / (*len).max(1) as f32)).clamp(0.0, 1.0);
-                l *= gain;
-                r *= gain;
-                *pos += 1;
-                fade_tail = l.abs().max(r.abs());
-            }
+            plugin.apply_transition_fade(&mut l, &mut r);
+            fade_tail = l.abs().max(r.abs());
         }
         assert!(
             fade_tail < 0.02,
             "Fade-out should approach zero cleanly before reset, got {fade_tail}"
         );
 
-        // Clean reset kills old voices so subsequent samples are silent until a new NoteOn.
-        plugin.last_preset_load_epoch = epoch;
-        plugin.engine.reset();
+        // 3. On the next sample (`pos >= len`), `advance_sample_transition` resets voices/FX,
+        //    loads the new preset snapshot, re-enables FX swap draining, and enters FadingIn.
         Arc::get_mut(&mut plugin.params).unwrap().master_volume_db =
             FloatParam::new("Master", -6.0, FloatRange::Linear { min: -60.0, max: 6.0 });
-        plugin.populate_scratch_params(120.0);
+        assert_eq!(
+            plugin.advance_sample_transition(120.0),
+            SampleTransitionAction::Continue {
+                is_fading_out: false,
+                refresh_tables: true,
+            }
+        );
+        assert!(matches!(
+            plugin.preset_transition,
+            PresetTransition::FadingIn { pos: 0, len: 144 }
+        ));
+        assert!(
+            swap_queue.is_rt_drain_allowed(),
+            "FX swaps must resume at FadingOut -> FadingIn boundary"
+        );
+
+        // Clean reset killed old voices -> silent until a new NoteOn.
         let mut post_reset_peak = 0.0_f32;
-        for _ in 0..64 {
-            let (l, r) = plugin
+        for _ in 0..32 {
+            let (mut l, mut r) = plugin
                 .engine
                 .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            plugin.apply_transition_fade(&mut l, &mut r);
             post_reset_peak = post_reset_peak.max(l.abs()).max(r.abs());
         }
         assert!(
@@ -865,15 +982,42 @@ mod tests {
             "Clean reset must silence old preset voices, got {post_reset_peak}"
         );
 
-        // New NoteOn after clean reset must play audibly.
+        // 4. Rapid back-to-back switch mid-FadingIn reverses smoothly into FadingOut.
+        plugin
+            .params
+            .preset_load_epoch
+            .fetch_add(1, Ordering::Release);
+        plugin.begin_process_block_transition(120.0);
+        assert!(matches!(
+            plugin.preset_transition,
+            PresetTransition::FadingOut { pos: 112, len: 144 }
+        ));
+        assert!(!swap_queue.is_rt_drain_allowed());
+
+        // Complete the reversed fade-out and verify a fresh NoteOn plays audibly.
+        for _ in 0..32 {
+            let _ = plugin.advance_sample_transition(120.0);
+            let (mut l, mut r) = plugin
+                .engine
+                .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            plugin.apply_transition_fade(&mut l, &mut r);
+        }
+        assert_eq!(
+            plugin.advance_sample_transition(120.0),
+            SampleTransitionAction::Continue {
+                is_fading_out: false,
+                refresh_tables: true,
+            }
+        );
         plugin
             .engine
             .note_on(0, 64, 0.9, Some(2), &plugin.scratch_params);
         let mut new_note_peak = 0.0_f32;
         for _ in 0..512 {
-            let (l, r) = plugin
+            let (mut l, mut r) = plugin
                 .engine
                 .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            plugin.apply_transition_fade(&mut l, &mut r);
             new_note_peak = new_note_peak.max(l.abs()).max(r.abs());
         }
         assert!(
