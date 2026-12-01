@@ -31,9 +31,8 @@ Use this skill when the user asks to plan/spec out an item from a milestone list
      - Exact `#[id = "..."]` parameter IDs, defaults, ranges, `value_to_string`/`string_to_value` formatters, and `ModDestination` mappings.
      - For UI changes: exact Vizia container hierarchy, `tokens::*` constants, `theme.css` classes, and `FX_UNIT_W` (`200 px`) / wing fit math.
    - **Exact Verification & `pluginchamber` Gate:**
-     - `cargo test --offline --workspace` and `cargo xtask bundle-all --release --offline` (zero project compiler warnings).
-     - Headless PNG preview commands when UI changes are involved.
-     - Specific `pluginchamber` scenario expectations scoped per `#46`'s Verification Policy (using native tests/unit assertions for microbenchmarks, offline reference curves for OTT parity, and unit tests for exact scope decay or above-Nyquist aliasing math).
+     - On Linux/NixOS: `./scripts/dev-container.sh check` and `./scripts/dev-container.sh bundle --all` (zero project compiler warnings, Ubuntu 22.04 Podman container); on macOS: `cargo test --offline --workspace` and `cargo xtask bundle-all --release --offline` plus CGL headless PNG preview commands (`preview.rs` is macOS-only).
+     - Specific `pluginchamber` scenario/MCP expectations always executed inside its Podman container (`./scripts/dev-container.sh chamber-run` / `chamber-mcp` against `/j-syn-target/bundled/*.clap|.vst3`), scoped per `#46`'s Verification Policy (using native tests/unit assertions for microbenchmarks, offline reference curves for OTT parity, and unit tests for exact scope decay or above-Nyquist aliasing math).
 
 4. **Create / Update Child Issue & Link in `#46`:**
    - **New item:** Create the issue with `gh issue create`, capture its `#<new_id>`, and edit `#46`'s checklist line (`gh issue edit 46 --body-file ...`) to link `#<new_id>` in-place while preserving item order and all existing checkboxes/links.
