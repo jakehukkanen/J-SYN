@@ -78,7 +78,7 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
                 .width(Pixels(20.0))
                 .height(Pixels(22.0));
 
-            Dropdown::new(
+            let preset_dd = Dropdown::new(
                 cx,
                 move |cx| {
                     HStack::new(cx, move |cx| {
@@ -128,6 +128,10 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
             )
             .width(Pixels(160.0))
             .height(Pixels(22.0));
+            #[cfg(feature = "ui-inspector")]
+            let _ = preset_dd.name("preset_dropdown");
+            #[cfg(not(feature = "ui-inspector"))]
+            let _ = preset_dd;
 
             ArrowButton::new(cx, |cx| cx.emit(UiEvent::StepPreset(1)), ArrowDir::Right)
                 .class("preset-btn")
@@ -135,7 +139,7 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
                 .width(Pixels(20.0))
                 .height(Pixels(22.0));
 
-            Button::new(
+            let init_btn = Button::new(
                 cx,
                 |cx| cx.emit(UiEvent::InitPatch),
                 |cx| bold_label(cx, "INIT", "preset-btn-label").hoverable(false),
@@ -143,6 +147,10 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
             .class("preset-btn")
             .width(Pixels(36.0))
             .height(Pixels(22.0));
+            #[cfg(feature = "ui-inspector")]
+            let _ = init_btn.name("preset_init_btn");
+            #[cfg(not(feature = "ui-inspector"))]
+            let _ = init_btn;
 
             Button::new(
                 cx,

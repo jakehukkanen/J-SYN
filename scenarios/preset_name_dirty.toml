@@ -1,0 +1,122 @@
+name = "j_syn_preset_name_dirty"
+description = "PR #49 (#48): Loading a preset updates the header name, editing a parameter appends ' *', reopening the GUI preserves it, and INIT resets to 'INIT'."
+
+[[steps]]
+action = "load_plugin"
+path = "target/bundled/j-syn.clap"
+instance_id = "jsyn"
+
+[[steps]]
+action = "open_gui"
+instance_id = "jsyn"
+scale = 1.0
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 1500.0
+fps = 60.0
+realtime_pacing = true
+
+# Initially shows INIT
+[[steps]]
+action = "assert_ui_node"
+instance_id = "jsyn"
+selector = "text:INIT[0]"
+expect_visible = true
+
+# Open preset dropdown and load Test Preset
+[[steps]]
+action = "ui_click"
+instance_id = "jsyn"
+selector = "id:preset_dropdown"
+button = "left"
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 100.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "ui_click"
+instance_id = "jsyn"
+selector = "text:Test Preset"
+button = "left"
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 250.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "assert_ui_node"
+instance_id = "jsyn"
+selector = "text:Test Preset[0]"
+expect_visible = true
+
+# Modify a parameter (OSC 1 Enabled -> Off) and wait >6 frames for dirty poll
+[[steps]]
+action = "set_param"
+instance_id = "jsyn"
+param_id = "1515834035"
+normalized = 0.0
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 250.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "assert_ui_node"
+instance_id = "jsyn"
+selector = "text:Test Preset *"
+expect_visible = true
+
+# Reopen GUI and verify persisted preset name + dirty asterisk remain intact
+[[steps]]
+action = "close_gui"
+instance_id = "jsyn"
+
+[[steps]]
+action = "open_gui"
+instance_id = "jsyn"
+scale = 1.0
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 500.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "assert_ui_node"
+instance_id = "jsyn"
+selector = "text:Test Preset *"
+expect_visible = true
+
+# Click INIT button and verify preset name resets to INIT
+[[steps]]
+action = "ui_click"
+instance_id = "jsyn"
+selector = "id:preset_init_btn"
+button = "left"
+
+[[steps]]
+action = "step"
+instance_id = "jsyn"
+ms = 250.0
+fps = 60.0
+realtime_pacing = true
+
+[[steps]]
+action = "assert_ui_node"
+instance_id = "jsyn"
+selector = "text:INIT[0]"
+expect_visible = true
