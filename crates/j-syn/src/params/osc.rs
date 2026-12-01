@@ -70,9 +70,9 @@ impl WavetableChoice {
 
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModOrderParam {
-    #[name = "PM>W"]
+    #[name = "FM>W"]
     PmThenWarp,
-    #[name = "W>PM"]
+    #[name = "W>FM"]
     WarpThenPm,
 }
 
@@ -124,7 +124,7 @@ pub enum ModSourceParam {
 
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModTypeParam {
-    #[name = "PM"]
+    #[name = "FM"]
     Pm,
     #[name = "RM"]
     Rm,

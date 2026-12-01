@@ -46,6 +46,14 @@ fn enum_name_alias<'a>(version: u32, id: &str, name: &'a str) -> &'a str {
             "Post-F2" | "F2 |" | "   | F2" | "        | F2" => "| F2",
             _ => name,
         }
+    } else if id.starts_with("mod_type_") && name == "PM" {
+        "FM"
+    } else if id.starts_with("mod_order_") {
+        match name {
+            "PM>W" => "FM>W",
+            "W>PM" => "W>FM",
+            _ => name,
+        }
     } else {
         name
     }
