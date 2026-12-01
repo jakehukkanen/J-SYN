@@ -164,6 +164,7 @@ pub(crate) enum UiEvent {
     OpenWtFolder(String),
     OpenPresetFolder(String),
     SyncExternalState,
+    PresetDirtyChanged,
     ToggleModMenuPicker,
     HideModContextMenu,
     ModMenuRefresh,
@@ -190,6 +191,8 @@ pub(crate) struct UiData {
     pub gear_radius: f32,
     pub macro_names: [String; 8],
     pub current_preset_name: String,
+    pub preset_dirty: bool,
+    pub current_preset_display_name: String,
     pub presets_dir_rev: u64,
     pub wavetables_dir_rev: u64,
     pub expanded_preset_folder: Option<String>,
@@ -198,6 +201,17 @@ pub(crate) struct UiData {
     pub wavetables_dir_display: String,
     pub mod_menu: ModContextMenuState,
     pub fx_menu: FxOverlayMenuState,
+}
+
+impl UiData {
+    fn set_preset_state(&mut self, name: String, dirty: bool) {
+        let dirty = dirty && name != "INIT";
+        crate::presets::set_persisted_preset_state(&self.params, &name, dirty);
+        self.current_preset_display_name =
+            crate::presets::format_preset_display_name(&name, dirty);
+        self.current_preset_name = name;
+        self.preset_dirty = dirty;
+    }
 }
 
 impl Model for UiData {
@@ -337,7 +351,8 @@ impl Model for UiData {
                 );
                 crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
                 self.fx_menu.kind = FxOverlayMenuKind::None;
-                self.current_preset_name = "INIT".to_string();
+                self.set_preset_state("INIT".to_string(), false);
+                self.mod_ui.clear_preset_baseline();
                 self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                 meta.consume();
             }
@@ -402,7 +417,8 @@ impl Model for UiData {
                     self.macro_names = patch.apply(&self.params, &self.gui_context, &self.bank);
                     crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
                     self.fx_menu.kind = FxOverlayMenuKind::None;
-                    self.current_preset_name = name.clone();
+                    self.set_preset_state(name.clone(), false);
+                    self.mod_ui.capture_preset_baseline();
                     self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                 }
                 meta.consume();
@@ -437,7 +453,8 @@ impl Model for UiData {
                             &self.mod_ui.fx_swap_queue,
                         );
                         self.fx_menu.kind = FxOverlayMenuKind::None;
-                        self.current_preset_name = target.name.clone();
+                        self.set_preset_state(target.name.clone(), false);
+                        self.mod_ui.capture_preset_baseline();
                         self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                     }
                 }
@@ -549,7 +566,8 @@ impl Model for UiData {
                     self.macro_names = patch.apply(&self.params, &self.gui_context, &self.bank);
                     crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
                     self.fx_menu.kind = FxOverlayMenuKind::None;
-                    self.current_preset_name = name;
+                    self.set_preset_state(name, false);
+                    self.mod_ui.capture_preset_baseline();
                     needs_mod_ui_rev = true;
                 }
                 for osc_idx in 0..4 {
@@ -566,7 +584,8 @@ impl Model for UiData {
                 }
                 if self.mod_ui.take_external_dirs_dirty() {
                     if let Some(name) = self.mod_ui.take_pending_preset_name() {
-                        self.current_preset_name = name;
+                        self.set_preset_state(name, false);
+                        self.mod_ui.capture_preset_baseline();
                     }
                     if let Ok(guard) = self.params.macro_names.lock() {
                         self.macro_names = guard.clone();
@@ -581,6 +600,11 @@ impl Model for UiData {
                 if needs_mod_ui_rev {
                     self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                 }
+                meta.consume();
+            }
+            UiEvent::PresetDirtyChanged => {
+                let (name, dirty) = crate::presets::read_persisted_preset_state(&self.params);
+                self.set_preset_state(name, dirty);
                 meta.consume();
             }
             UiEvent::ToggleModMenuPicker => {
@@ -856,6 +880,13 @@ fn build_j_syn_ui_inner(
         .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|_| std::array::from_fn(|i| format!("MACRO {}", i + 1)));
+    let (initial_preset_name, initial_preset_dirty) =
+        crate::presets::read_persisted_preset_state(&params);
+    if !initial_preset_dirty && initial_preset_name != "INIT" {
+        mod_ui.capture_preset_baseline();
+    }
+    let initial_preset_display_name =
+        crate::presets::format_preset_display_name(&initial_preset_name, initial_preset_dirty);
     UiData {
         params: params.clone(),
         mod_ui: mod_ui.clone(),
@@ -869,7 +900,9 @@ fn build_j_syn_ui_inner(
         mod_val_rev: 0,
         gear_radius: initial_cfg.gear_radius.clamp(0.10, 0.60),
         macro_names: initial_macro_names,
-        current_preset_name: "INIT".to_string(),
+        current_preset_name: initial_preset_name,
+        preset_dirty: initial_preset_dirty,
+        current_preset_display_name: initial_preset_display_name,
         presets_dir_rev: 0,
         wavetables_dir_rev: 0,
         expanded_preset_folder: None,

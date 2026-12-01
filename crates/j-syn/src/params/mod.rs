@@ -224,6 +224,12 @@ pub struct JSynPluginParams {
 
     #[persist = "macro_names"]
     pub macro_names: Arc<Mutex<[String; 8]>>,
+
+    #[persist = "current_preset_name"]
+    pub current_preset_name: Arc<Mutex<String>>,
+
+    #[persist = "preset_dirty"]
+    pub preset_dirty: Arc<Mutex<bool>>,
 }
 
 impl JSynPluginParams {
@@ -413,6 +419,8 @@ impl Default for JSynPluginParams {
             macro_names: Arc::new(Mutex::new(std::array::from_fn(|i| {
                 format!("MACRO {}", i + 1)
             }))),
+            current_preset_name: Arc::new(Mutex::new("INIT".to_string())),
+            preset_dirty: Arc::new(Mutex::new(false)),
         }
     }
 }

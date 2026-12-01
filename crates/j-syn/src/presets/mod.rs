@@ -348,7 +348,43 @@ pub fn init_patch(
     for osc_idx in 0..4 {
         bank.select_factory(osc_idx, j_syn_dsp::FactoryWavetable::from_index(0));
     }
+    set_persisted_preset_state(params, "INIT", false);
     names
+}
+
+pub fn set_persisted_preset_state(params: &JSynPluginParams, name: &str, dirty: bool) {
+    if let Ok(mut guard) = params.current_preset_name.lock() {
+        *guard = name.to_string();
+    }
+    if let Ok(mut guard) = params.preset_dirty.lock() {
+        *guard = dirty;
+    }
+}
+
+pub fn read_persisted_preset_state(params: &JSynPluginParams) -> (String, bool) {
+    let name = params
+        .current_preset_name
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "INIT".to_string());
+    let dirty = params
+        .preset_dirty
+        .lock()
+        .ok()
+        .map(|g| *g)
+        .unwrap_or(false)
+        && name != "INIT";
+    (name, dirty)
+}
+
+pub fn format_preset_display_name(name: &str, dirty: bool) -> String {
+    if dirty && name != "INIT" {
+        format!("{name} *")
+    } else {
+        name.to_string()
+    }
 }
 
 #[cfg(test)]
