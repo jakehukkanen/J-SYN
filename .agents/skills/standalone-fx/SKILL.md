@@ -18,7 +18,7 @@ description: >-
 3. **Wire Standalone Plugin (`crates/plugins/j-<fx>/`):**
    - Expose DSP structs/methods from `j-syn-dsp`, wrap `build_standalone_fx_shell` + the shared `j-syn-ui` FX Unit view, and register the crate in root `Cargo.toml`.
 4. **Visual & Build Verification Gate:**
-   - Render PNG previews via the headless preview harness for every tab (both standalone and inside `J-SYN`'s Right Wing) and visually inspect for clipping, alignment, and constant tab height.
-   - Run `cargo test --offline --workspace` and `cargo xtask bundle-all --release --offline` with zero project compiler warnings.
+   - **On Linux/NixOS (standard):** Build/test inside the Ubuntu 22.04 Podman container (`./scripts/dev-container.sh check` and `./scripts/dev-container.sh bundle --all`) and capture/inspect GUI screenshots via `pluginchamber` in Podman (`./scripts/dev-container.sh chamber-run` or `chamber-mcp` loading `/j-syn-target/bundled/j-<fx>.clap` and `j-syn.clap`).
+   - **On macOS:** Render PNG previews via the CGL headless preview harness (`preview_j_<fx>` / `preview_j_syn`) for every tab, and run `cargo test --offline --workspace` and `cargo xtask bundle-all --release --offline` with zero project compiler warnings.
 5. **Ship:**
    - Update `docs/USER_GUIDE.md` if controls/UX changed, commit, push `feat/standalone-<fx>`, and open a PR targeting `main`.
