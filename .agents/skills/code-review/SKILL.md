@@ -17,7 +17,7 @@ Supports flexible natural arguments after `/code-review`:
 - `/code-review #39` or `/code-review pr 39` — review PR `#39`.
 - `/code-review <target> [focus] [mode]`:
   - **Focus (optional):** `dsp` (RT audio safety, math/clamps, sample-rate invariance), `ui` (Vizia/femtovg, tokens, widget math, FX Unit spec), `presets` (IDs, enum migrations, v1/v2 roundtrips). Defaults to full review.
-  - **Mode (optional):** `local` / `--no-post` (chat summary only, do not post to GitHub), `fix` (also propose/apply fixes after review). Defaults to posting a `gh pr comment` when notable findings exist.
+  - **Mode (optional):** `local` / `--no-post` (chat summary only, do not post to GitHub), `fix` (also propose/apply fixes after review). Defaults to posting a `gh pr comment` whenever any findings exist (including polish or maintainability items).
 
 ---
 
@@ -50,5 +50,5 @@ Supports flexible natural arguments after `/code-review`:
 
 4. **Report & Post Findings:**
    - Classify each verified issue as **Blocking** (with exact `file:line`, concrete failure scenario/math, and minimal fix) or **Maintainability / Non-Blocking**.
-   - If reviewing an open PR and notable findings exist (and `local` / `--no-post` was not requested), post a concise markdown comment via `gh pr comment <N> --body ...` and return the comment URL.
-   - If no notable issues are found, state what was verified (RT safety, presets, UI/DSP parity, tests) and skip posting noise unless the user asks for an explicit LGTM comment.
+   - If reviewing an open PR and **any** findings exist — including **Maintainability / Non-Blocking** polish or maintainability-burden items to fix — always post a concise markdown comment via `gh pr comment <N> --body ...` (unless `local` / `--no-post` was requested) and return the comment URL.
+   - Only skip posting when there are zero findings at all (neither Blocking nor Maintainability/polish), stating what was verified (RT safety, presets, UI/DSP parity, tests) unless the user asks for an explicit LGTM comment.
