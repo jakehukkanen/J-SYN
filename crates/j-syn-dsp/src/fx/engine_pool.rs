@@ -394,7 +394,7 @@ pub struct FxSwapCommand {
     pub engine: ActiveFxEngine,
 }
 
-const SWAP_RING_CAP: usize = 512;
+const SWAP_RING_CAP: usize = 2048;
 const SWAP_RING_MASK: usize = SWAP_RING_CAP - 1;
 
 struct LockFreeRing<T> {
@@ -526,7 +526,9 @@ impl FxEngineSwapQueue {
                     stack_idx: stack_idx as u8,
                     engine: ActiveFxEngine::new_for_type(target_ty, sr),
                 };
-                let _ = self.cmd_ring.try_push(cmd);
+                if self.cmd_ring.try_push(cmd).is_err() {
+                    self.mark_needs_provision(bus, slot);
+                }
             }
         }
     }

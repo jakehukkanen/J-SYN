@@ -274,6 +274,8 @@ pub struct JSynPluginParams {
 
     pub preset_baseline_hash: Arc<AtomicU64>,
     pub preset_has_baseline: Arc<AtomicBool>,
+    pub preset_loading: Arc<AtomicBool>,
+    pub preset_load_epoch: Arc<AtomicU64>,
 }
 
 impl JSynPluginParams {
@@ -471,6 +473,8 @@ impl Default for JSynPluginParams {
             preset_dirty: PersistedPresetField::new(false, Arc::clone(&preset_has_baseline)),
             preset_baseline_hash: Arc::new(AtomicU64::new(0)),
             preset_has_baseline,
+            preset_loading: Arc::new(AtomicBool::new(false)),
+            preset_load_epoch: Arc::new(AtomicU64::new(0)),
         }
     }
 }

@@ -72,11 +72,15 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
 
         // Preset management bar: < [Preset v] > INIT SAVE LOAD
         HStack::new(cx, |cx| {
-            ArrowButton::new(cx, |cx| cx.emit(UiEvent::StepPreset(-1)), ArrowDir::Left)
+            let prev_btn = ArrowButton::new(cx, |cx| cx.emit(UiEvent::StepPreset(-1)), ArrowDir::Left)
                 .class("preset-btn")
                 .class("preset-btn-label")
                 .width(Pixels(20.0))
                 .height(Pixels(22.0));
+            #[cfg(feature = "ui-inspector")]
+            let _ = prev_btn.name("preset_prev_btn");
+            #[cfg(not(feature = "ui-inspector"))]
+            let _ = prev_btn;
 
             let preset_dd = Dropdown::new(
                 cx,
@@ -92,9 +96,7 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
                 },
                 move |cx| {
                     Binding::new(cx, UiData::presets_dir_rev, move |cx, _| {
-                        let cfg = crate::presets::JSynConfig::load();
-                        let tree =
-                            crate::presets::scan_preset_tree(cfg.presets_dir.as_deref());
+                        let tree = (*UiData::cached_presets_tree.get(cx).0).clone();
                         if tree.root_files.is_empty() && tree.folders.is_empty() {
                             bold_label(cx, "Set Presets Dir...", "dropdown-action-item").on_press(
                                 |cx| {
@@ -133,11 +135,15 @@ pub(super) fn build_header_bar(cx: &mut Context, mod_ui: Arc<ModUiState>) {
             #[cfg(not(feature = "ui-inspector"))]
             let _ = preset_dd;
 
-            ArrowButton::new(cx, |cx| cx.emit(UiEvent::StepPreset(1)), ArrowDir::Right)
+            let next_btn = ArrowButton::new(cx, |cx| cx.emit(UiEvent::StepPreset(1)), ArrowDir::Right)
                 .class("preset-btn")
                 .class("preset-btn-label")
                 .width(Pixels(20.0))
                 .height(Pixels(22.0));
+            #[cfg(feature = "ui-inspector")]
+            let _ = next_btn.name("preset_next_btn");
+            #[cfg(not(feature = "ui-inspector"))]
+            let _ = next_btn;
 
             let init_btn = Button::new(
                 cx,

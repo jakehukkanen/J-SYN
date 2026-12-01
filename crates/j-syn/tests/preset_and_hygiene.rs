@@ -14,21 +14,31 @@ use nih_plug::prelude::{GuiContext, Params, PluginApi, PluginState};
 #[derive(Default)]
 struct RecordingGuiContext {
     written: Mutex<HashMap<ParamPtr, f32>>,
+    writes: std::sync::atomic::AtomicUsize,
 }
 
 impl RecordingGuiContext {
+    fn write_count(&self) -> usize {
+        self.writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn reset_write_count(&self) {
+        self.writes.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn written_label(&self, params: &JSynPluginParams, target_id: &str) -> String {
         let (_, ptr, _) = params
             .param_map()
             .into_iter()
             .find(|(id, _, _)| id == target_id)
             .unwrap_or_else(|| panic!("Missing parameter ID '{target_id}'"));
-        let norm = *self
+        let norm = self
             .written
             .lock()
             .unwrap()
             .get(&ptr)
-            .unwrap_or_else(|| panic!("Parameter '{target_id}' was never written by apply()"));
+            .copied()
+            .unwrap_or_else(|| unsafe { ptr.unmodulated_normalized_value() });
         // SAFETY: `ptr` comes from `params.param_map()` on a live `JSynPluginParams`.
         unsafe { ptr.normalized_value_to_string(norm, false) }
     }
@@ -39,12 +49,12 @@ impl RecordingGuiContext {
             .into_iter()
             .find(|(id, _, _)| id == target_id)
             .unwrap_or_else(|| panic!("Missing parameter ID '{target_id}'"));
-        *self
-            .written
+        self.written
             .lock()
             .unwrap()
             .get(&ptr)
-            .unwrap_or_else(|| panic!("Parameter '{target_id}' was never written by apply()"))
+            .copied()
+            .unwrap_or_else(|| unsafe { ptr.unmodulated_normalized_value() })
     }
 }
 
@@ -61,6 +71,8 @@ impl GuiContext for RecordingGuiContext {
 
     unsafe fn raw_set_parameter_normalized(&self, param: ParamPtr, normalized: f32) {
         self.written.lock().unwrap().insert(param, normalized);
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     unsafe fn raw_end_set_parameter(&self, _param: ParamPtr) {}
@@ -481,4 +493,201 @@ fn legacy_16_node_mseg_curve_deserializes_into_32_node_array() {
         serde_json::from_value(legacy_16_json).expect("decode legacy 16-node MsegCurve");
     assert_eq!(decoded.num_nodes, 2);
     assert!((decoded.nodes[0].level_y - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn diffed_preset_apply_skips_unchanged_params_and_meets_latency_budget() {
+    let v2_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/current_v2.json");
+    let v1_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy_v1.json");
+    let v2_patch = JSynPatch::load_from_file(&v2_path).expect("load current_v2");
+    let v1_patch = JSynPatch::load_from_file(&v1_path).expect("load legacy_v1");
+
+    let params = Arc::new(JSynPluginParams::default());
+    let param_index = j_syn::presets::build_param_index(&params);
+    let total_params = param_index.len();
+    let rec = Arc::new(RecordingGuiContext::default());
+    let gui_ctx: Arc<dyn GuiContext> = rec.clone();
+    let bank = Arc::new(WavetableBank::new());
+
+    // Loading a preset with 3 active FX slots from INIT must write < 15% of total parameters.
+    v2_patch.apply_with_param_index(&params, &gui_ctx, &bank, &param_index, Some([None, None, None, None]));
+    let first_writes = rec.write_count();
+    assert!(
+        first_writes > 0 && first_writes * 100 < total_params * 15,
+        "Expected diffed apply to write < 15% of {total_params} params, wrote {first_writes}"
+    );
+
+    // Applying a patch whose values already match current params must emit 0 parameter writes.
+    let current_snapshot = JSynPatch::capture("Current", &params);
+    rec.reset_write_count();
+    current_snapshot.apply_with_param_index(
+        &params,
+        &gui_ctx,
+        &bank,
+        &param_index,
+        Some([None, None, None, None]),
+    );
+    assert_eq!(
+        rec.write_count(),
+        0,
+        "Applying identical patch must emit zero host param callbacks"
+    );
+
+    // init_patch must reset fx_rack_order to empty across all 3 buses.
+    j_syn::presets::init_patch_with_param_index(&params, &gui_ctx, &bank, &param_index);
+    let order = params.fx_rack_order.snapshot();
+    for bus in 0..j_syn_dsp::NUM_FX_BUSES {
+        assert!(
+            order.active_slots(bus).is_empty(),
+            "init_patch must clear fx_rack_order on bus {bus}"
+        );
+    }
+
+    // Native timing gate: 50 alternating preset loads well within 20 ms/load even in debug builds.
+    let start = std::time::Instant::now();
+    for i in 0..50 {
+        let patch = if i % 2 == 0 { &v2_patch } else { &v1_patch };
+        patch.apply_with_param_index(&params, &gui_ctx, &bank, &param_index, Some([None, None, None, None]));
+    }
+    let elapsed = start.elapsed();
+    let avg_ms = elapsed.as_secs_f64() * 1000.0 / 50.0;
+    assert!(
+        avg_ms < 20.0,
+        "Preset apply latency regression: avg {avg_ms:.2} ms/load (total {elapsed:?})"
+    );
+}
+
+#[test]
+fn delta_fx_provisioning_skips_off_slots_and_recovers_from_ring_overflow() {
+    let params = Arc::new(JSynPluginParams::default());
+    let swap_queue = j_syn_dsp::FxEngineSwapQueue::new(48_000.0);
+
+    // INIT -> INIT (all Off): zero commands pushed and no pending provision.
+    j_syn::presets::provision_changed_fx(&params, &swap_queue, [0; j_syn_dsp::NUM_FX_BUSES]);
+    assert!(!swap_queue.has_pending_provision());
+
+    // Flood the swap queue without draining (simulating rapid preset spam while audio is paused):
+    // 20 active slots * 4 stages * 30 loads = 2400 > 2048 ring capacity.
+    let mut heavy_params = JSynPluginParams::default();
+    let mut heavy_mask = 0u32;
+    for (slot_idx, slot) in heavy_params.fx_slots.iter_mut().enumerate().take(20) {
+        heavy_mask |= 1u32 << slot_idx;
+        slot.fx_type = nih_plug::prelude::EnumParam::new("FX Type", j_syn::FxTypeParam::Ott);
+    }
+    for _ in 0..30 {
+        j_syn::presets::provision_changed_fx(&heavy_params, &swap_queue, [heavy_mask, 0, 0]);
+    }
+    assert!(
+        swap_queue.has_pending_provision(),
+        "Overflowing cmd_ring must mark provision_mask so FxProvisionWorker heals slots"
+    );
+}
+
+fn write_f32_mono_wav(path: &Path, samples: &[f32]) {
+    let data_bytes = (samples.len() * 4) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&riff_size.to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes()); // PCM/IEEE chunk size
+    buf.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+    buf.extend_from_slice(&44100u32.to_le_bytes()); // sample rate
+    buf.extend_from_slice(&(44100u32 * 4).to_le_bytes()); // byte rate
+    buf.extend_from_slice(&4u16.to_le_bytes()); // block align
+    buf.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in samples {
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, buf).unwrap();
+}
+
+#[test]
+fn wavetable_cache_reuses_arc_and_oversized_wav_caps_at_max_frames() {
+    let dir = std::env::temp_dir().join(format!("jsyn_wt_cache_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Small single-cycle WAV for cache hit verification.
+    let small_path = dir.join("sine.wav");
+    let sine_samples: Vec<f32> = (0..j_syn_dsp::FRAME_LEN)
+        .map(|i| (std::f32::consts::TAU * i as f32 / j_syn_dsp::FRAME_LEN as f32).sin())
+        .collect();
+    write_f32_mono_wav(&small_path, &sine_samples);
+    let wt1 = j_syn::presets::load_wavetable_cached(&small_path).expect("first cached load");
+    let wt2 = j_syn::presets::load_wavetable_cached(&small_path).expect("second cached load");
+    assert!(
+        Arc::ptr_eq(&wt1, &wt2),
+        "Unchanged WAV file should return identical cached Arc<Wavetable>"
+    );
+
+    // Oversized WAV exceeding MAX_FRAMES should cap cleanly at MAX_FRAMES without reading excess.
+    let big_path = dir.join("oversized.wav");
+    let total_samples = (j_syn_dsp::MAX_FRAMES + 4) * j_syn_dsp::FRAME_LEN;
+    let big_samples: Vec<f32> = (0..total_samples)
+        .map(|i| (i % 64) as f32 / 64.0)
+        .collect();
+    write_f32_mono_wav(&big_path, &big_samples);
+    let big_wt = j_syn_dsp::Wavetable::load_from_wav(&big_path).expect("load oversized wav");
+    assert_eq!(big_wt.num_frames, j_syn_dsp::MAX_FRAMES);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oversized_patch_rejected_and_step_preset_skips_corrupt_and_duplicate_names() {
+    let dir = std::env::temp_dir().join(format!("jsyn_step_robust_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("A")).unwrap();
+    std::fs::create_dir_all(dir.join("B")).unwrap();
+
+    // 1. Oversized patch rejected before reading contents.
+    let huge_path = dir.join("huge.json");
+    let huge_file = std::fs::File::create(&huge_path).unwrap();
+    huge_file
+        .set_len(j_syn::presets::MAX_PATCH_FILE_BYTES + 1)
+        .unwrap();
+    drop(huge_file);
+    assert!(
+        JSynPatch::load_from_file(&huge_path).is_err(),
+        "Patch exceeding MAX_PATCH_FILE_BYTES must be rejected"
+    );
+    let _ = std::fs::remove_file(&huge_path);
+
+    // 2. Duplicate preset names in separate subfolders + corrupt middle file.
+    let p_a = dir.join("A/Reese.json");
+    let p_corrupt = dir.join("A/ZZZ_Corrupt.json");
+    let p_b = dir.join("B/Reese.json");
+    let mut patch_a = JSynPatch::default();
+    patch_a.name = "Reese A".to_string();
+    patch_a.save_to_file(&p_a).unwrap();
+    std::fs::write(&p_corrupt, "{ not valid json !!!").unwrap();
+    let mut patch_b = JSynPatch::default();
+    patch_b.name = "Reese B".to_string();
+    patch_b.save_to_file(&p_b).unwrap();
+
+    let tree = j_syn::presets::scan_preset_tree(dir.to_str());
+    let entries = j_syn::presets::flatten_directory_tree(&tree);
+    assert_eq!(entries.len(), 3);
+
+    // Stepping forward from A/Reese.json must skip A/ZZZ_Corrupt.json and land on B/Reese.json.
+    let (loaded, name, path) =
+        j_syn::presets::select_next_valid_preset(&entries, Some(&p_a), "Reese", 1)
+            .expect("should skip corrupt file");
+    assert_eq!(name, "Reese");
+    assert_eq!(path, p_b);
+    assert_eq!(loaded.name, "Reese B");
+
+    // Stepping forward from B/Reese.json (matching by exact path, not duplicate name) wraps to A/Reese.json.
+    let (loaded2, _, path2) =
+        j_syn::presets::select_next_valid_preset(&entries, Some(&p_b), "Reese", 1)
+            .expect("should wrap cleanly from B/Reese to A/Reese");
+    assert_eq!(path2, p_a);
+    assert_eq!(loaded2.name, "Reese A");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

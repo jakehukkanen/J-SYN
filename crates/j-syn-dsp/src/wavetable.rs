@@ -4,13 +4,24 @@ use std::sync::{Arc, OnceLock};
 
 use arc_swap::ArcSwap;
 use rustfft::num_complex::Complex;
-use rustfft::FftPlanner;
+use rustfft::{Fft, FftPlanner};
 
 pub const FRAME_LEN: usize = 2048;
 pub const MAX_FRAMES: usize = 256;
 /// Mip levels 0..11: max harmonics = 1024 >> level (1024 down to 1).
 pub const NUM_MIP_LEVELS: usize = 11;
 pub const NUM_FACTORY_WAVETABLES: usize = 4;
+
+fn cached_fft_plans() -> &'static (Arc<dyn Fft<f32>>, Arc<dyn Fft<f32>>) {
+    static PLANS: OnceLock<(Arc<dyn Fft<f32>>, Arc<dyn Fft<f32>>)> = OnceLock::new();
+    PLANS.get_or_init(|| {
+        let mut planner = FftPlanner::<f32>::new();
+        (
+            planner.plan_fft_forward(FRAME_LEN),
+            planner.plan_fft_inverse(FRAME_LEN),
+        )
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryWavetable {
@@ -71,9 +82,7 @@ impl Wavetable {
         }
 
         let num_frames = frames.len();
-        let mut planner = FftPlanner::<f32>::new();
-        let fft_fwd = planner.plan_fft_forward(FRAME_LEN);
-        let fft_inv = planner.plan_fft_inverse(FRAME_LEN);
+        let (fft_fwd, fft_inv) = cached_fft_plans();
 
         let mut mip_maps = vec![vec![[0.0_f32; FRAME_LEN]; num_frames]; NUM_MIP_LEVELS];
         let mut spectrum = vec![Complex::new(0.0_f32, 0.0_f32); FRAME_LEN];
@@ -122,26 +131,32 @@ impl Wavetable {
             .map_err(|e| format!("Failed to open WAV '{}': {e}", path.display()))?;
         let spec = reader.spec();
         let channels = spec.channels.max(1) as usize;
+        let max_raw_samples = MAX_FRAMES.saturating_mul(FRAME_LEN).saturating_mul(channels);
 
         let raw_samples: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
             (hound::SampleFormat::Float, 32) => reader
                 .samples::<f32>()
+                .take(max_raw_samples)
                 .map(|s| s.unwrap_or(0.0))
                 .collect(),
             (hound::SampleFormat::Int, 8) => reader
                 .samples::<i8>()
+                .take(max_raw_samples)
                 .map(|s| s.unwrap_or(0) as f32 / 128.0)
                 .collect(),
             (hound::SampleFormat::Int, 16) => reader
                 .samples::<i16>()
+                .take(max_raw_samples)
                 .map(|s| s.unwrap_or(0) as f32 / 32768.0)
                 .collect(),
             (hound::SampleFormat::Int, 24) => reader
                 .samples::<i32>()
+                .take(max_raw_samples)
                 .map(|s| s.unwrap_or(0) as f32 / 8_388_608.0)
                 .collect(),
             (hound::SampleFormat::Int, 32) => reader
                 .samples::<i32>()
+                .take(max_raw_samples)
                 .map(|s| s.unwrap_or(0) as f32 / 2_147_483_648.0)
                 .collect(),
             _ => {

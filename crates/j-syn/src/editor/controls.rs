@@ -184,13 +184,13 @@ fn spawn_load_wavetable(
         if mod_ui.current_wt_load_gen(osc_idx) != load_gen {
             return;
         }
-        let Ok(wt) = j_syn_dsp::Wavetable::load_from_wav(&path) else {
+        let Ok(wt) = crate::presets::load_wavetable_cached(&path) else {
             return;
         };
         if mod_ui.current_wt_load_gen(osc_idx) != load_gen {
             return;
         }
-        bank.swap_custom(osc_idx, Arc::new(wt));
+        bank.swap_custom(osc_idx, wt);
         if let Ok(mut guard) = params.wavetable_paths.lock() {
             guard[osc_idx] = path.to_string_lossy().into_owned();
         }
@@ -299,8 +299,7 @@ pub(crate) fn build_wavetable_dropdown(
                 let g_dir = gui_context.clone();
                 let m_dir = mod_ui.clone();
                 Binding::new(cx, UiData::wavetables_dir_rev, move |cx, _| {
-                    let cfg = crate::presets::JSynConfig::load();
-                    let tree = crate::presets::scan_wavetable_tree(cfg.wavetables_dir.as_deref());
+                    let tree = (*UiData::cached_wavetables_tree.get(cx).0).clone();
                     let expanded = UiData::expanded_wt_folder.get(cx);
                     let p_hdr = p_dir.clone();
                     let g_hdr = g_dir.clone();

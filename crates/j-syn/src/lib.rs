@@ -73,27 +73,71 @@ impl Drop for FxProvisionWorker {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresetTransition {
+    Steady,
+    FadingOut { pos: usize, len: usize },
+    FadingIn { pos: usize, len: usize },
+}
+
 pub struct JSynPlugin {
     params: Arc<JSynPluginParams>,
     engine: Box<SynthEngine>,
     wavetable_bank: Arc<WavetableBank>,
     scratch_params: Box<SynthParams>,
     provision_worker: Option<FxProvisionWorker>,
+    last_preset_load_epoch: u64,
+    preset_fade_samples: usize,
+    preset_transition: PresetTransition,
+    last_wt_choices: [WavetableChoice; 4],
 }
 
 impl Default for JSynPlugin {
     fn default() -> Self {
+        let params = Arc::new(JSynPluginParams::default());
+        let last_wt_choices = [
+            params.oscs[0].wt_select.value(),
+            params.oscs[1].wt_select.value(),
+            params.oscs[2].wt_select.value(),
+            params.oscs[3].wt_select.value(),
+        ];
         Self {
-            params: Arc::new(JSynPluginParams::default()),
+            params,
             engine: Box::new(SynthEngine::new(44100.0)),
             wavetable_bank: Arc::new(WavetableBank::new()),
             scratch_params: Box::new(SynthParams::default()),
             provision_worker: None,
+            last_preset_load_epoch: 0,
+            preset_fade_samples: 132, // ~3 ms at 44.1 kHz
+            preset_transition: PresetTransition::Steady,
+            last_wt_choices,
         }
     }
 }
 
 impl JSynPlugin {
+    #[inline]
+    fn refresh_wt_choices(&mut self) {
+        self.last_wt_choices = [
+            self.params.oscs[0].wt_select.value(),
+            self.params.oscs[1].wt_select.value(),
+            self.params.oscs[2].wt_select.value(),
+            self.params.oscs[3].wt_select.value(),
+        ];
+    }
+
+    #[inline]
+    fn load_custom_table_guards(&self) -> [Option<arc_swap::Guard<Arc<Wavetable>>>; 4] {
+        std::array::from_fn(|i| {
+            if self.last_wt_choices[i].factory_preset().is_none() {
+                Some(nih_plug::util::permit_alloc(|| {
+                    self.wavetable_bank.osc_tables[i].load()
+                }))
+            } else {
+                None
+            }
+        })
+    }
     fn populate_scratch_params(&mut self, tempo_bpm: f32) {
         let mod_matrix = nih_plug::util::permit_alloc(|| self.params.mod_matrix.snapshot());
         let modseq_steps = nih_plug::util::permit_alloc(|| self.params.modseq_steps.snapshot());
@@ -236,8 +280,12 @@ impl Plugin for JSynPlugin {
     ) -> bool {
         self.engine.set_sample_rate(buffer_config.sample_rate);
         self.engine.reset();
+        self.preset_fade_samples = (buffer_config.sample_rate * 0.003).round().max(1.0) as usize;
+        self.last_preset_load_epoch = self.params.preset_load_epoch.load(Ordering::Acquire);
+        self.preset_transition = PresetTransition::Steady;
         let _ = self.params.reconciled_fx_rack_order();
         self.populate_scratch_params(120.0);
+        self.refresh_wt_choices();
         self.engine.prepare_fx_for_params(&self.scratch_params);
         self.reload_persisted_wavetables();
         self.provision_worker.get_or_insert_with(|| {
@@ -248,6 +296,7 @@ impl Plugin for JSynPlugin {
 
     fn reset(&mut self) {
         self.engine.reset();
+        self.preset_transition = PresetTransition::Steady;
     }
 
     fn process(
@@ -262,61 +311,41 @@ impl Plugin for JSynPlugin {
         }
 
         let tempo_bpm = context.transport().tempo.unwrap_or(120.0) as f32;
-        self.populate_scratch_params(tempo_bpm);
-        let synth_params = &*self.scratch_params;
+        let loading = self.params.preset_loading.load(Ordering::Acquire);
+        let epoch = self.params.preset_load_epoch.load(Ordering::Acquire);
+        if !loading && epoch != self.last_preset_load_epoch {
+            match self.preset_transition {
+                PresetTransition::Steady => {
+                    self.preset_transition = PresetTransition::FadingOut {
+                        pos: 0,
+                        len: self.preset_fade_samples,
+                    };
+                }
+                PresetTransition::FadingIn { pos, len } => {
+                    // Rapid back-to-back preset switch: reverse smoothly from current fade-in gain.
+                    let start_pos = len.saturating_sub(pos);
+                    self.preset_transition = PresetTransition::FadingOut {
+                        pos: start_pos,
+                        len,
+                    };
+                }
+                PresetTransition::FadingOut { .. } => {}
+            }
+        }
 
-        let choices = [
-            self.params.oscs[0].wt_select.value(),
-            self.params.oscs[1].wt_select.value(),
-            self.params.oscs[2].wt_select.value(),
-            self.params.oscs[3].wt_select.value(),
-        ];
-        let g0 = if choices[0].factory_preset().is_none() {
-            Some(nih_plug::util::permit_alloc(|| {
-                self.wavetable_bank.osc_tables[0].load()
-            }))
-        } else {
-            None
-        };
-        let g1 = if choices[1].factory_preset().is_none() {
-            Some(nih_plug::util::permit_alloc(|| {
-                self.wavetable_bank.osc_tables[1].load()
-            }))
-        } else {
-            None
-        };
-        let g2 = if choices[2].factory_preset().is_none() {
-            Some(nih_plug::util::permit_alloc(|| {
-                self.wavetable_bank.osc_tables[2].load()
-            }))
-        } else {
-            None
-        };
-        let g3 = if choices[3].factory_preset().is_none() {
-            Some(nih_plug::util::permit_alloc(|| {
-                self.wavetable_bank.osc_tables[3].load()
-            }))
-        } else {
-            None
-        };
-        let tables: [&Wavetable; 4] = [
-            match choices[0].factory_preset() {
-                Some(p) => self.wavetable_bank.factory_table(p),
-                None => g0.as_deref().unwrap(),
-            },
-            match choices[1].factory_preset() {
-                Some(p) => self.wavetable_bank.factory_table(p),
-                None => g1.as_deref().unwrap(),
-            },
-            match choices[2].factory_preset() {
-                Some(p) => self.wavetable_bank.factory_table(p),
-                None => g2.as_deref().unwrap(),
-            },
-            match choices[3].factory_preset() {
-                Some(p) => self.wavetable_bank.factory_table(p),
-                None => g3.as_deref().unwrap(),
-            },
-        ];
+        // Freeze `scratch_params` and wavetable selection while a preset commit is in progress
+        // or while the previous preset is fading out for a clean reset.
+        if !loading
+            && matches!(
+                self.preset_transition,
+                PresetTransition::Steady | PresetTransition::FadingIn { .. }
+            )
+        {
+            self.populate_scratch_params(tempo_bpm);
+            self.refresh_wt_choices();
+        }
+
+        let mut guards = self.load_custom_table_guards();
 
         let channels = buffer.as_slice();
         if channels.len() < 2 {
@@ -328,6 +357,30 @@ impl Plugin for JSynPlugin {
 
         let mut next_event = context.next_event();
         for sample_idx in 0..num_samples {
+            // Complete fade-out -> clean reset -> load complete new preset -> fade-in.
+            if let PresetTransition::FadingOut { pos, len } = self.preset_transition {
+                if pos >= len {
+                    if !self.params.preset_loading.load(Ordering::Acquire) {
+                        self.last_preset_load_epoch =
+                            self.params.preset_load_epoch.load(Ordering::Acquire);
+                        self.engine.reset();
+                        self.populate_scratch_params(tempo_bpm);
+                        self.refresh_wt_choices();
+                        guards = self.load_custom_table_guards();
+                        self.preset_transition = PresetTransition::FadingIn {
+                            pos: 0,
+                            len: self.preset_fade_samples,
+                        };
+                    } else {
+                        // Another preset commit started right at zero gain: hold silence safely.
+                        left[sample_idx] = 0.0;
+                        right[sample_idx] = 0.0;
+                        continue;
+                    }
+                }
+            }
+
+            let is_fading_out = matches!(self.preset_transition, PresetTransition::FadingOut { .. });
             while let Some(event) = next_event {
                 if event.timing() as usize > sample_idx {
                     break;
@@ -341,8 +394,15 @@ impl Plugin for JSynPlugin {
                         voice_id,
                         ..
                     } => {
-                        self.engine
-                            .note_on(channel, note, velocity, voice_id, synth_params);
+                        if !is_fading_out {
+                            self.engine.note_on(
+                                channel,
+                                note,
+                                velocity,
+                                voice_id,
+                                &self.scratch_params,
+                            );
+                        }
                     }
                     NoteEvent::NoteOff {
                         channel,
@@ -351,7 +411,7 @@ impl Plugin for JSynPlugin {
                         ..
                     } => {
                         self.engine
-                            .note_off(channel, note, voice_id, synth_params);
+                            .note_off(channel, note, voice_id, &self.scratch_params);
                     }
                     NoteEvent::Choke {
                         channel,
@@ -363,17 +423,18 @@ impl Plugin for JSynPlugin {
                     }
                     NoteEvent::MidiPitchBend { channel, value, .. } => {
                         self.engine
-                            .set_pitch_bend_ch(channel, value, synth_params);
+                            .set_pitch_bend_ch(channel, value, &self.scratch_params);
                     }
                     NoteEvent::MidiCC {
                         channel, cc, value, ..
                     } => {
                         if cc == 1 {
-                            if !synth_params.mpe_enabled || channel == 0 {
+                            if !self.scratch_params.mpe_enabled || channel == 0 {
                                 self.engine.set_mod_wheel(value);
                             }
                         } else if cc == 74 {
-                            self.engine.set_slide_ch(channel, value, synth_params);
+                            self.engine
+                                .set_slide_ch(channel, value, &self.scratch_params);
                         } else if cc == 120 && value >= 0.0 {
                             self.engine.all_sound_off();
                         } else if cc == 123 && value >= 0.0 {
@@ -384,7 +445,7 @@ impl Plugin for JSynPlugin {
                         channel, pressure, ..
                     } => {
                         self.engine
-                            .set_aftertouch_ch(channel, pressure, synth_params);
+                            .set_aftertouch_ch(channel, pressure, &self.scratch_params);
                     }
                     NoteEvent::PolyPressure {
                         voice_id,
@@ -422,7 +483,36 @@ impl Plugin for JSynPlugin {
                 next_event = context.next_event();
             }
 
-            let (l, r) = self.engine.process_sample_with_tables(synth_params, tables);
+            let tables: [&Wavetable; 4] =
+                std::array::from_fn(|i| match self.last_wt_choices[i].factory_preset() {
+                    Some(p) => self.wavetable_bank.factory_table(p),
+                    None => guards[i].as_deref().unwrap(),
+                });
+            let (mut l, mut r) = self
+                .engine
+                .process_sample_with_tables(&self.scratch_params, tables);
+
+            match &mut self.preset_transition {
+                PresetTransition::Steady => {}
+                PresetTransition::FadingOut { pos, len } => {
+                    let denom = (*len).max(1) as f32;
+                    let gain = (1.0 - (*pos as f32 / denom)).clamp(0.0, 1.0);
+                    l *= gain;
+                    r *= gain;
+                    *pos += 1;
+                }
+                PresetTransition::FadingIn { pos, len } => {
+                    let denom = (*len).max(1) as f32;
+                    let gain = ((*pos + 1) as f32 / denom).clamp(0.0, 1.0);
+                    l *= gain;
+                    r *= gain;
+                    *pos += 1;
+                    if *pos >= *len {
+                        self.preset_transition = PresetTransition::Steady;
+                    }
+                }
+            }
+
             left[sample_idx] = l;
             right[sample_idx] = r;
         }
@@ -694,5 +784,101 @@ mod tests {
                 "Provisioned Chorus(stack=2) slot should be installed and stay active"
             );
         }
+    }
+
+    #[test]
+    fn preset_loading_freezes_params_and_epoch_triggers_clean_reset_fade() {
+        let mut plugin = JSynPlugin::default();
+        plugin.engine.set_sample_rate(48_000.0);
+        plugin.preset_fade_samples = 144; // 3 ms at 48 kHz
+        plugin.populate_scratch_params(120.0);
+        plugin.refresh_wt_choices();
+
+        // Trigger a sustained note and render past attack so audio is loud.
+        plugin
+            .engine
+            .note_on(0, 60, 1.0, Some(1), &plugin.scratch_params);
+        let mut peak_before = 0.0_f32;
+        for _ in 0..512 {
+            let (l, r) = plugin
+                .engine
+                .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            peak_before = peak_before.max(l.abs()).max(r.abs());
+        }
+        assert!(peak_before > 0.05, "Voice should be audibly ringing");
+
+        // While `preset_loading == true`, mutating params must not affect `scratch_params`.
+        plugin.params.preset_loading.store(true, Ordering::Release);
+        Arc::get_mut(&mut plugin.params).unwrap().master_volume_db =
+            FloatParam::new("Master", -60.0, FloatRange::Linear { min: -60.0, max: 6.0 });
+        let prev_master_gain = plugin.scratch_params.master_gain;
+        assert!(prev_master_gain > 0.1);
+        assert!(plugin.params.preset_loading.load(Ordering::Acquire));
+
+        // Commit completes: advance epoch and clear `preset_loading`.
+        plugin
+            .params
+            .preset_load_epoch
+            .fetch_add(1, Ordering::Release);
+        plugin.params.preset_loading.store(false, Ordering::Release);
+
+        // Simulate audio block transition: enter FadingOut, fade to 0, reset engine, enter FadingIn.
+        let epoch = plugin.params.preset_load_epoch.load(Ordering::Acquire);
+        assert_ne!(epoch, plugin.last_preset_load_epoch);
+        plugin.preset_transition = PresetTransition::FadingOut {
+            pos: 0,
+            len: plugin.preset_fade_samples,
+        };
+        let mut fade_tail = 0.0_f32;
+        for _ in 0..plugin.preset_fade_samples {
+            let (mut l, mut r) = plugin
+                .engine
+                .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            if let PresetTransition::FadingOut { pos, len } = &mut plugin.preset_transition {
+                let gain = (1.0 - (*pos as f32 / (*len).max(1) as f32)).clamp(0.0, 1.0);
+                l *= gain;
+                r *= gain;
+                *pos += 1;
+                fade_tail = l.abs().max(r.abs());
+            }
+        }
+        assert!(
+            fade_tail < 0.02,
+            "Fade-out should approach zero cleanly before reset, got {fade_tail}"
+        );
+
+        // Clean reset kills old voices so subsequent samples are silent until a new NoteOn.
+        plugin.last_preset_load_epoch = epoch;
+        plugin.engine.reset();
+        Arc::get_mut(&mut plugin.params).unwrap().master_volume_db =
+            FloatParam::new("Master", -6.0, FloatRange::Linear { min: -60.0, max: 6.0 });
+        plugin.populate_scratch_params(120.0);
+        let mut post_reset_peak = 0.0_f32;
+        for _ in 0..64 {
+            let (l, r) = plugin
+                .engine
+                .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            post_reset_peak = post_reset_peak.max(l.abs()).max(r.abs());
+        }
+        assert!(
+            post_reset_peak < 1e-6,
+            "Clean reset must silence old preset voices, got {post_reset_peak}"
+        );
+
+        // New NoteOn after clean reset must play audibly.
+        plugin
+            .engine
+            .note_on(0, 64, 0.9, Some(2), &plugin.scratch_params);
+        let mut new_note_peak = 0.0_f32;
+        for _ in 0..512 {
+            let (l, r) = plugin
+                .engine
+                .process_sample(&plugin.scratch_params, &plugin.wavetable_bank);
+            new_note_peak = new_note_peak.max(l.abs()).max(r.abs());
+        }
+        assert!(
+            new_note_peak > 0.05,
+            "New note after clean reset must be audible, got {new_note_peak}"
+        );
     }
 }

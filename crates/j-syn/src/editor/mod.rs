@@ -134,6 +134,34 @@ impl Data for ModContextMenuState {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct CachedDirTree(pub Arc<crate::presets::DirectoryTree>);
+
+impl Data for CachedDirTree {
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+struct PresetLoadingGuard {
+    flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl PresetLoadingGuard {
+    fn enter(flag: &Arc<std::sync::atomic::AtomicBool>) -> Self {
+        flag.store(true, std::sync::atomic::Ordering::Release);
+        Self {
+            flag: Arc::clone(flag),
+        }
+    }
+}
+
+impl Drop for PresetLoadingGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 fn format_dir_display(dir: Option<&str>) -> String {
     match dir.filter(|s| !s.trim().is_empty()) {
         Some(s) => s.to_string(),
@@ -193,8 +221,16 @@ pub(crate) struct UiData {
     pub macro_names: [String; 8],
     pub current_preset_name: String,
     pub current_preset_display_name: String,
+    #[lens(ignore)]
+    pub current_preset_path: Option<std::path::PathBuf>,
     pub presets_dir_rev: u64,
     pub wavetables_dir_rev: u64,
+    pub cached_presets_tree: CachedDirTree,
+    #[lens(ignore)]
+    pub cached_presets_flat: Arc<Vec<crate::presets::DirectoryFileEntry>>,
+    pub cached_wavetables_tree: CachedDirTree,
+    #[lens(ignore)]
+    pub cached_wavetables_flat: Arc<Vec<crate::presets::DirectoryFileEntry>>,
     pub expanded_preset_folder: Option<String>,
     pub expanded_wt_folder: Option<String>,
     pub presets_dir_display: String,
@@ -210,6 +246,105 @@ impl UiData {
         self.current_preset_display_name =
             crate::presets::format_preset_display_name(&name, dirty);
         self.current_preset_name = name;
+    }
+
+    fn refresh_presets_cache(&mut self, dir: Option<&str>) {
+        let tree = crate::presets::scan_preset_tree(dir);
+        let flat = crate::presets::flatten_directory_tree(&tree);
+        self.cached_presets_tree = CachedDirTree(Arc::new(tree));
+        self.cached_presets_flat = Arc::new(flat);
+    }
+
+    fn refresh_wavetables_cache(&mut self, dir: Option<&str>) {
+        let tree = crate::presets::scan_wavetable_tree(dir);
+        let flat = crate::presets::flatten_directory_tree(&tree);
+        self.cached_wavetables_tree = CachedDirTree(Arc::new(tree));
+        self.cached_wavetables_flat = Arc::new(flat);
+    }
+
+    /// Starts loading a parsed patch:
+    /// - If all custom wavetables are already cached (or factory-only), commits atomically now.
+    /// - If any custom `.wav` is a cache miss, keeps playing the previous preset uninterrupted
+    ///   while decoding/FFTing on a background thread, then commits atomically on completion.
+    fn begin_load_patch(
+        &mut self,
+        patch: crate::presets::JSynPatch,
+        name: String,
+        path: Option<std::path::PathBuf>,
+    ) -> bool {
+        let load_gen = self.mod_ui.next_preset_load_gen();
+        self.mod_ui.cancel_all_wt_loads();
+
+        let custom_paths =
+            patch.resolve_custom_wavetable_paths(&self.params, &self.cached_wavetables_flat);
+        let mut preloaded: [Option<(std::path::PathBuf, Arc<j_syn_dsp::Wavetable>)>; 4] =
+            [None, None, None, None];
+        let mut missing: [Option<std::path::PathBuf>; 4] = [None, None, None, None];
+        let mut has_missing = false;
+
+        for osc_idx in 0..4 {
+            if let Some(wt_path) = custom_paths[osc_idx].as_ref() {
+                if let Some(cached) = crate::presets::lookup_wavetable_cached(wt_path) {
+                    preloaded[osc_idx] = Some((wt_path.clone(), cached));
+                } else {
+                    missing[osc_idx] = Some(wt_path.clone());
+                    has_missing = true;
+                }
+            }
+        }
+
+        if !has_missing {
+            self.commit_loaded_patch(patch, name, path, preloaded);
+            return true;
+        }
+
+        let mod_ui = self.mod_ui.clone();
+        std::thread::spawn(move || {
+            for osc_idx in 0..4 {
+                if mod_ui.current_preset_load_gen() != load_gen {
+                    return;
+                }
+                if let Some(wt_path) = missing[osc_idx].take() {
+                    if let Ok(wt) = crate::presets::load_wavetable_cached(&wt_path) {
+                        preloaded[osc_idx] = Some((wt_path, wt));
+                    }
+                }
+            }
+            mod_ui.queue_ready_patch(load_gen, patch, name, path, preloaded);
+        });
+        false
+    }
+
+    fn commit_loaded_patch(
+        &mut self,
+        patch: crate::presets::JSynPatch,
+        name: String,
+        path: Option<std::path::PathBuf>,
+        preloaded_wts: [Option<(std::path::PathBuf, Arc<j_syn_dsp::Wavetable>)>; 4],
+    ) {
+        let guard = PresetLoadingGuard::enter(&self.params.preset_loading);
+        let prev_active_masks = self.params.fx_active_masks();
+        self.macro_names = patch.apply_with_param_index(
+            &self.params,
+            &self.gui_context,
+            &self.bank,
+            self.mod_ui.param_index(),
+            Some(preloaded_wts),
+        );
+        crate::presets::provision_changed_fx(
+            &self.params,
+            &self.mod_ui.fx_swap_queue,
+            prev_active_masks,
+        );
+        self.params
+            .preset_load_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        drop(guard);
+
+        self.fx_menu.kind = FxOverlayMenuKind::None;
+        self.current_preset_path = path;
+        self.set_preset_state(name, false);
+        self.mod_ui.capture_preset_baseline();
     }
 }
 
@@ -342,14 +477,27 @@ impl Model for UiData {
                 meta.consume();
             }
             UiEvent::InitPatch => {
+                self.mod_ui.cancel_preset_load();
                 self.mod_ui.cancel_all_wt_loads();
-                self.macro_names = crate::presets::init_patch(
+                let guard = PresetLoadingGuard::enter(&self.params.preset_loading);
+                let prev_active_masks = self.params.fx_active_masks();
+                self.macro_names = crate::presets::init_patch_with_param_index(
                     &self.params,
                     &self.gui_context,
                     &self.bank,
+                    self.mod_ui.param_index(),
                 );
-                crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
+                crate::presets::provision_changed_fx(
+                    &self.params,
+                    &self.mod_ui.fx_swap_queue,
+                    prev_active_masks,
+                );
+                self.params
+                    .preset_load_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+                drop(guard);
                 self.fx_menu.kind = FxOverlayMenuKind::None;
+                self.current_preset_path = None;
                 self.set_preset_state("INIT".to_string(), false);
                 self.mod_ui.clear_preset_baseline();
                 self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
@@ -404,7 +552,7 @@ impl Model for UiData {
                                 patch.name.clone()
                             };
                             // Apply parameter edits on the UI thread via SyncExternalState.
-                            mod_ui.queue_pending_patch(patch, name);
+                            mod_ui.queue_pending_patch_with_path(patch, name, Some(path));
                         }
                     }
                 });
@@ -412,48 +560,21 @@ impl Model for UiData {
             }
             UiEvent::LoadPresetPath(path, name) => {
                 if let Ok(patch) = crate::presets::JSynPatch::load_from_file(path) {
-                    self.mod_ui.cancel_all_wt_loads();
-                    self.macro_names = patch.apply(&self.params, &self.gui_context, &self.bank);
-                    crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
-                    self.fx_menu.kind = FxOverlayMenuKind::None;
-                    self.set_preset_state(name.clone(), false);
-                    self.mod_ui.capture_preset_baseline();
-                    self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
+                    if self.begin_load_patch(patch, name.clone(), Some(path.clone())) {
+                        self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
+                    }
                 }
                 meta.consume();
             }
             UiEvent::StepPreset(dir) => {
-                let cfg = crate::presets::JSynConfig::load();
-                let entries = crate::presets::scan_presets(cfg.presets_dir.as_deref());
-                if !entries.is_empty() {
-                    let cur_pos = entries
-                        .iter()
-                        .position(|e| e.name == self.current_preset_name);
-                    let next_idx = match cur_pos {
-                        Some(idx) => {
-                            let len = entries.len() as isize;
-                            (((idx as isize + *dir) % len) + len) as usize % entries.len()
-                        }
-                        None => {
-                            if *dir >= 0 {
-                                0
-                            } else {
-                                entries.len() - 1
-                            }
-                        }
-                    };
-                    let target = &entries[next_idx];
-                    if let Ok(patch) = crate::presets::JSynPatch::load_from_file(&target.path) {
-                        self.mod_ui.cancel_all_wt_loads();
-                        self.macro_names =
-                            patch.apply(&self.params, &self.gui_context, &self.bank);
-                        crate::presets::provision_active_fx(
-                            &self.params,
-                            &self.mod_ui.fx_swap_queue,
-                        );
-                        self.fx_menu.kind = FxOverlayMenuKind::None;
-                        self.set_preset_state(target.name.clone(), false);
-                        self.mod_ui.capture_preset_baseline();
+                let entries = Arc::clone(&self.cached_presets_flat);
+                if let Some((patch, name, path)) = crate::presets::select_next_valid_preset(
+                    &entries,
+                    self.current_preset_path.as_deref(),
+                    &self.current_preset_name,
+                    *dir,
+                ) {
+                    if self.begin_load_patch(patch, name, Some(path)) {
                         self.mod_ui_rev = self.mod_ui_rev.wrapping_add(1);
                     }
                 }
@@ -499,6 +620,7 @@ impl Model for UiData {
                 let _ = cfg.save();
                 self.presets_dir_display = "(Not Set)".to_string();
                 self.expanded_preset_folder = None;
+                self.refresh_presets_cache(None);
                 self.presets_dir_rev = self.presets_dir_rev.wrapping_add(1);
                 meta.consume();
             }
@@ -508,6 +630,7 @@ impl Model for UiData {
                 let _ = cfg.save();
                 self.wavetables_dir_display = "(Not Set)".to_string();
                 self.expanded_wt_folder = None;
+                self.refresh_wavetables_cache(None);
                 self.wavetables_dir_rev = self.wavetables_dir_rev.wrapping_add(1);
                 meta.consume();
             }
@@ -515,6 +638,8 @@ impl Model for UiData {
                 let cfg = crate::presets::JSynConfig::load();
                 self.presets_dir_display = format_dir_display(cfg.presets_dir.as_deref());
                 self.wavetables_dir_display = format_dir_display(cfg.wavetables_dir.as_deref());
+                self.refresh_presets_cache(cfg.presets_dir.as_deref());
+                self.refresh_wavetables_cache(cfg.wavetables_dir.as_deref());
                 self.expanded_preset_folder = None;
                 self.expanded_wt_folder = None;
                 self.presets_dir_rev = self.presets_dir_rev.wrapping_add(1);
@@ -560,14 +685,25 @@ impl Model for UiData {
             }
             UiEvent::SyncExternalState => {
                 let mut needs_mod_ui_rev = false;
-                if let Some((patch, name)) = self.mod_ui.take_pending_patch() {
-                    self.mod_ui.cancel_all_wt_loads();
-                    self.macro_names = patch.apply(&self.params, &self.gui_context, &self.bank);
-                    crate::presets::provision_active_fx(&self.params, &self.mod_ui.fx_swap_queue);
-                    self.fx_menu.kind = FxOverlayMenuKind::None;
-                    self.set_preset_state(name, false);
-                    self.mod_ui.capture_preset_baseline();
-                    needs_mod_ui_rev = true;
+                if let Some(pending) = self.mod_ui.take_pending_patch() {
+                    match pending.load_gen {
+                        Some(load_gen) => {
+                            if load_gen == self.mod_ui.current_preset_load_gen() {
+                                self.commit_loaded_patch(
+                                    pending.patch,
+                                    pending.name,
+                                    pending.path,
+                                    pending.preloaded_wts.unwrap_or([None, None, None, None]),
+                                );
+                                needs_mod_ui_rev = true;
+                            }
+                        }
+                        None => {
+                            if self.begin_load_patch(pending.patch, pending.name, pending.path) {
+                                needs_mod_ui_rev = true;
+                            }
+                        }
+                    }
                 }
                 for osc_idx in 0..4 {
                     if let Some(load_gen) = self.mod_ui.take_pending_wt_custom(osc_idx) {
@@ -592,6 +728,8 @@ impl Model for UiData {
                     let cfg = crate::presets::JSynConfig::load();
                     self.presets_dir_display = format_dir_display(cfg.presets_dir.as_deref());
                     self.wavetables_dir_display = format_dir_display(cfg.wavetables_dir.as_deref());
+                    self.refresh_presets_cache(cfg.presets_dir.as_deref());
+                    self.refresh_wavetables_cache(cfg.wavetables_dir.as_deref());
                     self.presets_dir_rev = self.presets_dir_rev.wrapping_add(1);
                     self.wavetables_dir_rev = self.wavetables_dir_rev.wrapping_add(1);
                     needs_mod_ui_rev = true;
@@ -882,6 +1020,12 @@ fn build_j_syn_ui_inner(
     let (initial_preset_name, initial_preset_dirty) = mod_ui.sync_preset_on_editor_open();
     let initial_preset_display_name =
         crate::presets::format_preset_display_name(&initial_preset_name, initial_preset_dirty);
+    let initial_presets_tree =
+        crate::presets::scan_preset_tree(initial_cfg.presets_dir.as_deref());
+    let initial_presets_flat = crate::presets::flatten_directory_tree(&initial_presets_tree);
+    let initial_wavetables_tree =
+        crate::presets::scan_wavetable_tree(initial_cfg.wavetables_dir.as_deref());
+    let initial_wavetables_flat = crate::presets::flatten_directory_tree(&initial_wavetables_tree);
     UiData {
         params: params.clone(),
         mod_ui: mod_ui.clone(),
@@ -897,8 +1041,13 @@ fn build_j_syn_ui_inner(
         macro_names: initial_macro_names,
         current_preset_name: initial_preset_name,
         current_preset_display_name: initial_preset_display_name,
+        current_preset_path: None,
         presets_dir_rev: 0,
         wavetables_dir_rev: 0,
+        cached_presets_tree: CachedDirTree(Arc::new(initial_presets_tree)),
+        cached_presets_flat: Arc::new(initial_presets_flat),
+        cached_wavetables_tree: CachedDirTree(Arc::new(initial_wavetables_tree)),
+        cached_wavetables_flat: Arc::new(initial_wavetables_flat),
         expanded_preset_folder: None,
         expanded_wt_folder: None,
         presets_dir_display: format_dir_display(initial_cfg.presets_dir.as_deref()),

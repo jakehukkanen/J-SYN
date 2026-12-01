@@ -30,12 +30,21 @@ pub(crate) fn bottom_tab_tag(tab: BottomTab) -> u8 {
     }
 }
 
+pub(crate) struct PendingPatchLoad {
+    pub load_gen: Option<u64>,
+    pub patch: crate::presets::JSynPatch,
+    pub name: String,
+    pub path: Option<std::path::PathBuf>,
+    pub preloaded_wts: Option<[Option<(std::path::PathBuf, Arc<j_syn_dsp::Wavetable>)>; 4]>,
+}
+
 /// Shared lock-free UI coordination state for drag-and-drop assignment, drop rects, and inspector focus.
 pub(crate) struct ModUiState {
     pub params: Arc<JSynPluginParams>,
     pub telemetry: Arc<ModUiTelemetry>,
     pub fx_swap_queue: Arc<FxEngineSwapQueue>,
     pub fx_drag: Arc<FxDragState>,
+    param_index: crate::presets::ParamIndex,
     dragging_source: AtomicU8,
     active_mod_source: AtomicU8,
     hover_dest: AtomicU16,
@@ -58,7 +67,8 @@ pub(crate) struct ModUiState {
     drag_scroll_tick: AtomicU64,
     external_dirs_dirty: AtomicBool,
     pending_preset_name: Mutex<Option<String>>,
-    pending_patch: Mutex<Option<(crate::presets::JSynPatch, String)>>,
+    pending_patch: Mutex<Option<PendingPatchLoad>>,
+    preset_load_gen: AtomicU64,
     preset_dirty: super::preset_dirty::PresetDirtyTracker,
     wt_load_gen: [AtomicU64; 4],
     pending_wt_custom: [AtomicU64; 4],
@@ -77,6 +87,7 @@ impl ModUiState {
     ) -> Self {
         #[cfg(feature = "ui-inspector")]
         let inspector_param_ids = super::inspector_bridge::build_param_id_map(&params);
+        let param_index = crate::presets::build_param_index(&params);
         let initial_mask = Self::compute_enabled_mask(&params);
         let preset_dirty = super::preset_dirty::PresetDirtyTracker::new(params.clone());
         Self {
@@ -84,6 +95,7 @@ impl ModUiState {
             telemetry,
             fx_swap_queue,
             fx_drag: Arc::new(FxDragState::new()),
+            param_index,
             dragging_source: AtomicU8::new(0),
             active_mod_source: AtomicU8::new(ModMatrixSource::ModSeq1 as u8),
             hover_dest: AtomicU16::new(UNSET_DEST),
@@ -107,6 +119,7 @@ impl ModUiState {
             external_dirs_dirty: AtomicBool::new(false),
             pending_preset_name: Mutex::new(None),
             pending_patch: Mutex::new(None),
+            preset_load_gen: AtomicU64::new(0),
             preset_dirty,
             wt_load_gen: std::array::from_fn(|_| AtomicU64::new(0)),
             pending_wt_custom: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -119,6 +132,11 @@ impl ModUiState {
             #[cfg(feature = "ui-inspector")]
             inspector_param_ids,
         }
+    }
+
+    #[inline]
+    pub fn param_index(&self) -> &[(String, nih_plug::params::internals::ParamPtr)] {
+        &self.param_index
     }
 
     #[cfg(feature = "ui-inspector")]
@@ -211,14 +229,68 @@ impl ModUiState {
             .and_then(|mut g| g.take())
     }
 
-    pub fn queue_pending_patch(&self, patch: crate::presets::JSynPatch, name: String) {
+    pub fn next_preset_load_gen(&self) -> u64 {
+        self.preset_load_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn current_preset_load_gen(&self) -> u64 {
+        self.preset_load_gen.load(Ordering::Acquire)
+    }
+
+    pub fn cancel_preset_load(&self) {
+        self.preset_load_gen.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut guard) = self.pending_patch.lock() {
-            *guard = Some((patch, name));
+            *guard = None;
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn queue_pending_patch(&self, patch: crate::presets::JSynPatch, name: String) {
+        self.queue_pending_patch_with_path(patch, name, None);
+    }
+
+    pub fn queue_pending_patch_with_path(
+        &self,
+        patch: crate::presets::JSynPatch,
+        name: String,
+        path: Option<std::path::PathBuf>,
+    ) {
+        if let Ok(mut guard) = self.pending_patch.lock() {
+            *guard = Some(PendingPatchLoad {
+                load_gen: None,
+                patch,
+                name,
+                path,
+                preloaded_wts: None,
+            });
         }
         self.external_sync_rev.fetch_add(1, Ordering::Release);
     }
 
-    pub fn take_pending_patch(&self) -> Option<(crate::presets::JSynPatch, String)> {
+    pub fn queue_ready_patch(
+        &self,
+        load_gen: u64,
+        patch: crate::presets::JSynPatch,
+        name: String,
+        path: Option<std::path::PathBuf>,
+        preloaded_wts: [Option<(std::path::PathBuf, Arc<j_syn_dsp::Wavetable>)>; 4],
+    ) {
+        if self.current_preset_load_gen() != load_gen {
+            return;
+        }
+        if let Ok(mut guard) = self.pending_patch.lock() {
+            *guard = Some(PendingPatchLoad {
+                load_gen: Some(load_gen),
+                patch,
+                name,
+                path,
+                preloaded_wts: Some(preloaded_wts),
+            });
+        }
+        self.external_sync_rev.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn take_pending_patch(&self) -> Option<PendingPatchLoad> {
         self.pending_patch.lock().ok().and_then(|mut g| g.take())
     }
 
@@ -1174,8 +1246,8 @@ mod tests {
         assert!(ui.poll_external_sync_changed());
         assert!(!ui.poll_external_sync_changed());
         assert!(!ui.take_external_dirs_dirty());
-        let (_, name) = ui.take_pending_patch().expect("pending patch queued");
-        assert_eq!(name, "TestPatch");
+        let pending = ui.take_pending_patch().expect("pending patch queued");
+        assert_eq!(pending.name, "TestPatch");
         assert!(ui.take_pending_patch().is_none());
 
         // Per-instance monotonic wt_load_gen + fetch_max prevents out-of-order clobber
