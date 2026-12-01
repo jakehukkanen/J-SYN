@@ -56,11 +56,21 @@
   - **Full-Viewport Trailing Zones Inside `ScrollView`:** A `VStack` inside `ScrollView` shrinks to its content height unless `.min_height(Percentage(100.0))` is set; always set it when a trailing `Stretch(1.0)` drop/insert zone must cover remaining empty lane space.
 - **Never Use `cx.add_timer(...)` (`vizia_baseview` Never Calls `process_timers()`):** `vizia_baseview` (used by `nih_plug_vizia` in VST3/CLAP hosts) drives 60 Hz redraws directly via `on_frame()` and never calls `cx.process_timers()`, so `cx.add_timer(...)` callbacks silently never run in any DAW. Extend the per-window `mount_ui_frame_sync` (`FrameSyncView` + zero-child `Binding` on `FrameSyncToken`) in `mod_bar.rs` instead, which delivers events directly into the owning window's `event_queue` (zero idle overhead, immune to `vizia_baseview`'s global `PROXY_QUEUE`).
 - **Split Structural vs. Value Lenses:** Emit `UiEvent::ModValChanged` (`mod_val_rev`) during continuous drags inside `Binding::new(..., UiData::mod_ui_rev, ...)` views so captured drag widgets (`cx.capture()`) are never destroyed mid-drag.
-- **CSS, Format, Clippy & Verification Gate:** Avoid unsupported Vizia CSS selectors (e.g. `:focus-within`, which crashes Ableton Live). Before committing/pushing, run:
-  1. `rustfmt --edition 2024 --check` on any newly added `.rs` files (enforced by CI).
-  2. `cargo clippy --offline --workspace --all-targets -- -D warnings -A semicolon_in_expressions_from_macros -A semicolon_in_expressions_from_non_local_macros -A clippy::collapsible_if -A clippy::collapsible_match -A clippy::clone_on_copy -A clippy::field_reassign_with_default -A clippy::too_many_arguments -A clippy::type_complexity`
+- **CSS, Format, Clippy & Verification Gate:** Avoid unsupported Vizia CSS selectors (e.g. `:focus-within`, which crashes Ableton Live). Before committing/pushing, run (on Linux/NixOS via `./scripts/dev-container.sh`, or natively on macOS):
+  1. `rustfmt --edition 2024 --check` on any newly added `.rs` files (enforced by CI; on Linux: `./scripts/dev-container.sh exec rustfmt --edition 2024 --check <files>`).
+  2. `cargo clippy --offline --workspace --all-targets -- -D warnings -A semicolon_in_expressions_from_macros -A semicolon_in_expressions_from_non_local_macros -A clippy::collapsible_if -A clippy::collapsible_match -A clippy::clone_on_copy -A clippy::field_reassign_with_default -A clippy::too_many_arguments -A clippy::type_complexity` (`./scripts/dev-container.sh check` runs clippy + workspace tests together).
   3. `cargo test --offline --workspace` (CSS parsing, unique `#[id]` strings, zero `add_timer`, zero `.z_index` in `fx_rack/`, patch/dir/theme tests, MPE, `rt_no_alloc`, and DSP smoke tests).
-  4. `cargo xtask bundle-all --release --offline` with zero project compiler warnings (PR CI validates bundles with `pluginval --strictness-level 8` and `clap-validator`).
+  4. `cargo xtask bundle-all --release --offline` (`./scripts/dev-container.sh bundle --all`) with zero project compiler warnings (PR CI validates bundles with `pluginval --strictness-level 8` and `clap-validator`).
+
+---
+
+## Linux / NixOS Containerized Build & `pluginchamber` Workflow
+
+- **Standardized Ubuntu 22.04 Podman Builds (No Hybrid Host Builds):** On Linux/NixOS, **always** run `J-SYN` builds, clippy, tests, and bundling inside the dedicated Ubuntu 22.04 Podman image (`docker/Containerfile` → `localhost/j-syn-dev:latest`) via `./scripts/dev-container.sh` (using persistent named volumes `jsyn-linux-target-2204` and `pluginchamber-cargo-registry`). Do not compile `.clap`/`.vst3` bundles in a NixOS host shell for `pluginchamber`, because `/nix/store`-linked binaries cannot `dlopen` inside the Ubuntu 22.04 `pluginchamber` container.
+- **Always Run `pluginchamber` in Its Podman Container:** `pluginchamber` lives at `~/Projects/pluginchamber` (image `localhost/pluginchamber-dev:latest`, Ubuntu 22.04 + `Xvfb` + Mesa `llvmpipe` with `GLX_FRAMEBUFFER_SRGB_CAPABLE_ARB=1`). **Always** invoke `pluginchamber` inside a fresh `podman run --rm` container via `./scripts/dev-container.sh chamber-run <args...>`, `chamber-inspect <args...>`, or `chamber-mcp [args...]`:
+  - Read-only mounts (`pluginchamber` at `/workspace:ro`, `pluginchamber-cargo-target-2204` at `/workspace/target:ro`, and `jsyn-linux-target-2204` at `/j-syn-target:ro` exposing `/j-syn-target/bundled/*.clap` and `*.vst3`) plus an isolated `Xvfb :99` per container let multiple agents run `pluginchamber` tests **in parallel** with zero lock or X11 contention.
+  - Because `podman` requires host user-namespace/storage access, run `./scripts/dev-container.sh` commands with `BypassSandbox: true` when sandboxed execution blocks Podman.
+- **Visual Verification Parity (`preview.rs` vs. `pluginchamber`):** `crates/j-syn-ui/src/preview.rs` (`preview_j_syn`, `preview_j_<fx>`) is **macOS CGL-only**. On Linux/NixOS, use **`pluginchamber` inside Podman** (`chamber-run` or `chamber-mcp`) to load the real compiled `.clap`/`.vst3` bundle on `Xvfb`, capture PNG screenshots, and verify layout/DSP/interactions.
 
 ---
 

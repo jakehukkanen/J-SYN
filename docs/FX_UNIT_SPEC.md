@@ -65,8 +65,10 @@ Reference checklist for extracting or redesigning any `J-SYN` FX Unit in `crates
 ---
 
 ## 7. Verification Gate
-1. Render headless PNG previews and inspect visually for zero clipping, alignment, and constant tab height:
-   - `cargo run --offline -p j-<fx> --example preview_j_<fx> -- --out target/previews/j-<fx>-100.png`
-   - `cargo run --offline -p j-syn --example preview_j_syn -- --out target/previews/j-syn-<fx>-100.png`
-2. `cargo test --offline --workspace` (zero project warnings).
-3. `cargo xtask bundle-all --release --offline` (zero project warnings).
+1. **Visual Verification (zero clipping, alignment, constant tab height):**
+   - **Linux/NixOS (Podman `pluginchamber`):** Bundle in the Ubuntu 22.04 container (`./scripts/dev-container.sh bundle --all`) and capture/inspect screenshots via `./scripts/dev-container.sh chamber-run` or `chamber-mcp` loading `/j-syn-target/bundled/j-<fx>.clap` and `/j-syn-target/bundled/j-syn.clap`.
+   - **macOS (CGL headless preview — `preview.rs` is macOS-only):**
+     - `cargo run --offline -p j-<fx> --example preview_j_<fx> -- --out target/previews/j-<fx>-100.png`
+     - `cargo run --offline -p j-syn --example preview_j_syn -- --out target/previews/j-syn-<fx>-100.png`
+2. `./scripts/dev-container.sh check` (Linux/NixOS) or `cargo test --offline --workspace` (macOS), zero project warnings.
+3. `./scripts/dev-container.sh bundle --all` (Linux/NixOS) or `cargo xtask bundle-all --release --offline` (macOS), zero project warnings.
