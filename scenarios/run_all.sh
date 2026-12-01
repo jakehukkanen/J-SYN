@@ -15,6 +15,7 @@ SCENARIOS=(
     "scenarios/pr43_standalone_scale_sync.toml"
     "scenarios/preset_name_dirty.toml"
     "scenarios/preset_rapid_switch_robustness.toml"
+    "scenarios/snapping_basic_shapes.toml"
 )
 
 TMP_ROOT="$(mktemp -d)"

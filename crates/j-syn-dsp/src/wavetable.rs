@@ -10,7 +10,7 @@ pub const FRAME_LEN: usize = 2048;
 pub const MAX_FRAMES: usize = 256;
 /// Mip levels 0..11: max harmonics = 1024 >> level (1024 down to 1).
 pub const NUM_MIP_LEVELS: usize = 11;
-pub const NUM_FACTORY_WAVETABLES: usize = 4;
+pub const NUM_FACTORY_WAVETABLES: usize = 5;
 
 fn cached_fft_plans() -> &'static (Arc<dyn Fft<f32>>, Arc<dyn Fft<f32>>) {
     static PLANS: OnceLock<(Arc<dyn Fft<f32>>, Arc<dyn Fft<f32>>)> = OnceLock::new();
@@ -26,14 +26,16 @@ fn cached_fft_plans() -> &'static (Arc<dyn Fft<f32>>, Arc<dyn Fft<f32>>) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryWavetable {
     BasicShapes = 0,
-    DigitalFormant = 1,
-    HarmonicSync = 2,
-    AggressivePwm = 3,
+    BasicShapesInterp = 1,
+    DigitalFormant = 2,
+    HarmonicSync = 3,
+    AggressivePwm = 4,
 }
 
 impl FactoryWavetable {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::BasicShapes,
+        Self::BasicShapesInterp,
         Self::DigitalFormant,
         Self::HarmonicSync,
         Self::AggressivePwm,
@@ -42,6 +44,7 @@ impl FactoryWavetable {
     pub fn name(self) -> &'static str {
         match self {
             Self::BasicShapes => "Basic Shapes",
+            Self::BasicShapesInterp => "Basic Shapes Interp",
             Self::DigitalFormant => "Digital Formant",
             Self::HarmonicSync => "Harmonic Sync",
             Self::AggressivePwm => "Aggressive PWM",
@@ -51,8 +54,9 @@ impl FactoryWavetable {
     pub fn from_index(idx: usize) -> Self {
         match idx {
             0 => Self::BasicShapes,
-            1 => Self::DigitalFormant,
-            2 => Self::HarmonicSync,
+            1 => Self::BasicShapesInterp,
+            2 => Self::DigitalFormant,
+            3 => Self::HarmonicSync,
             _ => Self::AggressivePwm,
         }
     }
@@ -62,6 +66,7 @@ impl FactoryWavetable {
 pub struct Wavetable {
     pub name: String,
     pub num_frames: usize,
+    pub interpolate_frames: bool,
     pub raw_frames: Vec<[f32; FRAME_LEN]>,
     /// `mip_maps[mip_level][frame_idx]`
     pub mip_maps: Vec<Vec<[f32; FRAME_LEN]>>,
@@ -120,9 +125,17 @@ impl Wavetable {
         Self {
             name: name.into(),
             num_frames,
+            interpolate_frames: true,
             raw_frames: frames,
             mip_maps,
         }
+    }
+
+    /// Builds a wavetable that snaps cleanly between frames without frame interpolation.
+    pub fn from_frames_snapped(name: impl Into<String>, frames: Vec<[f32; FRAME_LEN]>) -> Self {
+        let mut wt = Self::from_frames(name, frames);
+        wt.interpolate_frames = false;
+        wt
     }
 
     /// Loads a 2048-sample/frame single-cycle or multi-frame `.wav` wavetable file.
@@ -222,14 +235,25 @@ impl Wavetable {
         Ok(Self::from_frames(name, frames))
     }
 
+    #[inline]
+    fn frame_position(&self, wt_pos: f32) -> (usize, usize, f32) {
+        let clamped = wt_pos.clamp(0.0, 1.0);
+        if !self.interpolate_frames {
+            let idx = ((clamped * self.num_frames as f32).floor() as usize)
+                .min(self.num_frames - 1);
+            return (idx, idx, 0.0);
+        }
+        let pos = clamped * (self.num_frames - 1) as f32;
+        let f0 = (pos as usize).min(self.num_frames - 1);
+        let f1 = (f0 + 1).min(self.num_frames - 1);
+        (f0, f1, pos - f0 as f32)
+    }
+
     /// Vintage 2007 mode: single-table cubic Hermite interpolation with zero oversampling.
     #[inline]
     pub fn sample_2007(&self, wt_pos: f32, phase: f32) -> f32 {
         let p = phase.rem_euclid(1.0);
-        let pos = wt_pos.clamp(0.0, 1.0) * (self.num_frames - 1) as f32;
-        let f0 = (pos as usize).min(self.num_frames - 1);
-        let f1 = (f0 + 1).min(self.num_frames - 1);
-        let ff = pos - f0 as f32;
+        let (f0, f1, ff) = self.frame_position(wt_pos);
 
         let s0 = hermite_sample(&self.raw_frames[f0], p);
         if f0 == f1 || ff <= 1e-6 {
@@ -255,10 +279,7 @@ impl Wavetable {
         let m1 = (m0 + 1).min(NUM_MIP_LEVELS - 1);
         let mf = mip_f - m0 as f32;
 
-        let pos = wt_pos.clamp(0.0, 1.0) * (self.num_frames - 1) as f32;
-        let f0 = (pos as usize).min(self.num_frames - 1);
-        let f1 = (f0 + 1).min(self.num_frames - 1);
-        let ff = pos - f0 as f32;
+        let (f0, f1, ff) = self.frame_position(wt_pos);
 
         let a = linear_sample(&self.mip_maps[m0][f0], p);
         let b = if f0 == f1 {
@@ -288,10 +309,7 @@ impl Wavetable {
         if out.is_empty() {
             return;
         }
-        let pos = wt_pos.clamp(0.0, 1.0) * (self.num_frames - 1) as f32;
-        let f0 = (pos as usize).min(self.num_frames - 1);
-        let f1 = (f0 + 1).min(self.num_frames - 1);
-        let ff = pos - f0 as f32;
+        let (f0, f1, ff) = self.frame_position(wt_pos);
 
         let len = out.len();
         for (i, dst) in out.iter_mut().enumerate() {
@@ -334,13 +352,14 @@ fn hermite_sample(frame: &[f32; FRAME_LEN], phase: f32) -> f32 {
     ((c3 * t + c2) * t + c1) * t + c0
 }
 
-/// Generates (or returns cached) the 4 built-in factory wavetables.
+/// Generates (or returns cached) the 5 built-in factory wavetables.
 pub fn build_factory_wavetables() -> [Arc<Wavetable>; NUM_FACTORY_WAVETABLES] {
     static FACTORY_TABLES: OnceLock<[Arc<Wavetable>; NUM_FACTORY_WAVETABLES]> = OnceLock::new();
     FACTORY_TABLES
         .get_or_init(|| {
             [
                 Arc::new(build_basic_shapes()),
+                Arc::new(build_basic_shapes_interp()),
                 Arc::new(build_digital_formant()),
                 Arc::new(build_harmonic_sync()),
                 Arc::new(build_aggressive_pwm()),
@@ -350,6 +369,32 @@ pub fn build_factory_wavetables() -> [Arc<Wavetable>; NUM_FACTORY_WAVETABLES] {
 }
 
 fn build_basic_shapes() -> Wavetable {
+    let mut saw = [0.0_f32; FRAME_LEN];
+    let mut sine = [0.0_f32; FRAME_LEN];
+    let mut tri = [0.0_f32; FRAME_LEN];
+    let mut sqr = [0.0_f32; FRAME_LEN];
+
+    for i in 0..FRAME_LEN {
+        let p = i as f32 / FRAME_LEN as f32;
+        saw[i] = 2.0 * p - 1.0;
+        sine[i] = (TAU * p).sin();
+        tri[i] = if p < 0.25 {
+            4.0 * p
+        } else if p < 0.75 {
+            2.0 - 4.0 * p
+        } else {
+            4.0 * p - 4.0
+        };
+        sqr[i] = if p < 0.5 { 1.0 } else { -1.0 };
+    }
+
+    Wavetable::from_frames_snapped(
+        FactoryWavetable::BasicShapes.name(),
+        vec![saw, sine, tri, sqr],
+    )
+}
+
+fn build_basic_shapes_interp() -> Wavetable {
     const N_FRAMES: usize = 64;
     let mut frames = Vec::with_capacity(N_FRAMES);
 
@@ -377,7 +422,7 @@ fn build_basic_shapes() -> Wavetable {
         frames.push(frame);
     }
 
-    Wavetable::from_frames(FactoryWavetable::BasicShapes.name(), frames)
+    Wavetable::from_frames(FactoryWavetable::BasicShapesInterp.name(), frames)
 }
 
 fn build_digital_formant() -> Wavetable {
@@ -469,10 +514,14 @@ impl WavetableBank {
     pub fn new() -> Self {
         let factory = build_factory_wavetables();
         let osc_tables = [
-            ArcSwap::from(Arc::clone(&factory[0])),
-            ArcSwap::from(Arc::clone(&factory[1])),
-            ArcSwap::from(Arc::clone(&factory[2])),
-            ArcSwap::from(Arc::clone(&factory[3])),
+            ArcSwap::from(Arc::clone(&factory[FactoryWavetable::BasicShapes as usize])),
+            ArcSwap::from(Arc::clone(
+                &factory[FactoryWavetable::DigitalFormant as usize],
+            )),
+            ArcSwap::from(Arc::clone(&factory[FactoryWavetable::HarmonicSync as usize])),
+            ArcSwap::from(Arc::clone(
+                &factory[FactoryWavetable::AggressivePwm as usize],
+            )),
         ];
         Self {
             factory,

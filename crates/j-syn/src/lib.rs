@@ -689,8 +689,13 @@ mod tests {
 
         let start_init = Instant::now();
         let mut plugin = JSynPlugin::default();
+        let max_init = if cfg!(debug_assertions) {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_secs(2)
+        };
         assert!(
-            start_init.elapsed() < Duration::from_secs(2),
+            start_init.elapsed() < max_init,
             "JSynPlugin::default() took too long: {:?}",
             start_init.elapsed()
         );

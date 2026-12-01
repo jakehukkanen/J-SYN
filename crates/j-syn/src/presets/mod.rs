@@ -24,7 +24,7 @@ use self::config::scan_extension;
 use self::migrate::resolve_patch_param_norm;
 use crate::{JSynPluginParams, WavetableChoice};
 
-pub const CURRENT_PATCH_VERSION: u32 = 2;
+pub const CURRENT_PATCH_VERSION: u32 = 3;
 pub const MAX_PATCH_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub type ParamIndex = Vec<(String, ParamPtr)>;
@@ -479,8 +479,13 @@ pub fn init_patch_with_param_index(
     if let Ok(mut guard) = params.wavetable_paths.lock() {
         *guard = [String::new(), String::new(), String::new(), String::new()];
     }
-    for osc_idx in 0..4 {
-        bank.select_factory(osc_idx, j_syn_dsp::FactoryWavetable::from_index(0));
+    for (osc_idx, osc) in params.oscs.iter().enumerate() {
+        let factory = osc
+            .wt_select
+            .value()
+            .factory_preset()
+            .unwrap_or(j_syn_dsp::FactoryWavetable::BasicShapes);
+        bank.select_factory(osc_idx, factory);
     }
     set_persisted_preset_state(params, "INIT", false);
     names

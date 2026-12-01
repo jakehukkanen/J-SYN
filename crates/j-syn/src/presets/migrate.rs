@@ -17,8 +17,12 @@ fn clamp_finite_norm(norm: f32, ptr: ParamPtr) -> f32 {
 }
 
 #[inline]
-fn enum_name_alias<'a>(id: &str, name: &'a str) -> &'a str {
-    if name == "Sub" && (id.ends_with("_direct") || id == "f1_out_bus" || id == "f2_out_bus") {
+fn enum_name_alias<'a>(version: u32, id: &str, name: &'a str) -> &'a str {
+    if version < 3 && id.starts_with("wt_select_") && name == "Basic Shapes" {
+        "Basic Shapes Interp"
+    } else if name == "Sub"
+        && (id.ends_with("_direct") || id == "f1_out_bus" || id == "f2_out_bus")
+    {
         "Bus C"
     } else if id == "fx_bus_topo" {
         match name {
@@ -157,7 +161,7 @@ pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPt
             ParamPtr::EnumParam(_) => {
                 let steps = ptr.step_count().unwrap_or(0);
                 if let Some(raw_name) = patch.enum_names.get(id) {
-                    let aliased = enum_name_alias(id, raw_name);
+                    let aliased = enum_name_alias(patch.version, id, raw_name);
                     if let Some(n) = ptr.string_to_normalized_value(aliased) {
                         return clamp_finite_norm(n, ptr);
                     }
@@ -174,7 +178,10 @@ pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPt
 
                 if let Some(&plain) = patch.plain_params.get(id) {
                     if plain.is_finite() && plain >= 0.0 {
-                        let idx = plain.round();
+                        let mut idx = plain.round();
+                        if patch.version < 3 && id.starts_with("wt_select_") && idx <= 4.0 {
+                            idx += 1.0;
+                        }
                         if idx <= steps as f32 {
                             return clamp_finite_norm(ptr.preview_normalized(idx), ptr);
                         }
@@ -185,6 +192,10 @@ pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPt
                 if let Some(&raw_norm) = patch.params.get(id) {
                     if raw_norm.is_finite() {
                         let n = raw_norm.clamp(0.0, 1.0);
+                        if patch.version < 3 && id.starts_with("wt_select_") {
+                            let old_idx = (n * 4.0).round().clamp(0.0, 4.0);
+                            return clamp_finite_norm(ptr.preview_normalized(old_idx + 1.0), ptr);
+                        }
                         if patch.version < 2 {
                             if let Some(migrated) =
                                 migrate_legacy_v1_enum_norm(id, n, &patch.params, ptr)

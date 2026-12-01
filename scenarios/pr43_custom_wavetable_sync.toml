@@ -53,7 +53,7 @@ realtime_pacing = true
 action = "assert_param"
 instance_id = "jsyn"
 param_id = "872512720"
-expected = 4.0
+expected = 5.0
 tolerance = 0.01
 
 [[steps]]
