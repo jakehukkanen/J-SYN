@@ -120,6 +120,7 @@ pub(crate) fn build_center_tab_button(
 
 pub(crate) const WT_ITEMS: &[(&str, WavetableChoice)] = &[
     ("Basic Shapes", WavetableChoice::BasicShapes),
+    ("Basic Shapes Interp", WavetableChoice::BasicShapesInterp),
     ("Digital Formant", WavetableChoice::DigitalFormant),
     ("Harmonic Sync", WavetableChoice::HarmonicSync),
     ("Aggressive PWM", WavetableChoice::AggressivePwm),

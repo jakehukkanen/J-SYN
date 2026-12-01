@@ -42,6 +42,8 @@ impl From<OscPitchMode> for PitchModeParam {
 pub enum WavetableChoice {
     #[name = "Basic Shapes"]
     BasicShapes,
+    #[name = "Basic Shapes Interp"]
+    BasicShapesInterp,
     #[name = "Digital Formant"]
     DigitalFormant,
     #[name = "Harmonic Sync"]
@@ -57,6 +59,7 @@ impl WavetableChoice {
     pub fn factory_preset(self) -> Option<FactoryWavetable> {
         match self {
             Self::BasicShapes => Some(FactoryWavetable::BasicShapes),
+            Self::BasicShapesInterp => Some(FactoryWavetable::BasicShapesInterp),
             Self::DigitalFormant => Some(FactoryWavetable::DigitalFormant),
             Self::HarmonicSync => Some(FactoryWavetable::HarmonicSync),
             Self::AggressivePwm => Some(FactoryWavetable::AggressivePwm),

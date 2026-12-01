@@ -691,3 +691,91 @@ fn oversized_patch_rejected_and_step_preset_skips_corrupt_and_duplicate_names() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wavetable_v1_v2_basic_shapes_migrate_to_interp_while_v3_keeps_snapping() {
+    let params = Arc::new(JSynPluginParams::default());
+    let bank = Arc::new(WavetableBank::new());
+
+    // 1. v2 patch with enum_names["wt_select_1"] = "Basic Shapes" -> "Basic Shapes Interp"
+    //    and unrecognized enum_names["wt_select_2"] falling back to plain_params (0.0 -> "Basic Shapes Interp").
+    let rec_v2_names = Arc::new(RecordingGuiContext::default());
+    let gui_v2_names: Arc<dyn GuiContext> = rec_v2_names.clone();
+    let mut v2_names = JSynPatch::default();
+    v2_names.version = 2;
+    v2_names
+        .enum_names
+        .insert("wt_select_1".to_string(), "Basic Shapes".to_string());
+    v2_names
+        .enum_names
+        .insert("wt_select_2".to_string(), "Legacy Unknown".to_string());
+    v2_names.plain_params.insert("wt_select_2".to_string(), 0.0);
+    v2_names.apply(&params, &gui_v2_names, &bank);
+    assert_eq!(
+        rec_v2_names.written_label(&params, "wt_select_1"),
+        "Basic Shapes Interp"
+    );
+    assert_eq!(
+        rec_v2_names.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+
+    // 2. v2 patch with plain_params only (using non-default target oscillators):
+    //    0.0 -> Basic Shapes Interp, 1.0 -> Digital Formant, 4.0 -> Custom .WAV
+    let rec_v2_plain = Arc::new(RecordingGuiContext::default());
+    let gui_v2_plain: Arc<dyn GuiContext> = rec_v2_plain.clone();
+    let mut v2_plain = JSynPatch::default();
+    v2_plain.version = 2;
+    v2_plain.plain_params.insert("wt_select_2".to_string(), 0.0);
+    v2_plain.plain_params.insert("wt_select_1".to_string(), 1.0);
+    v2_plain.plain_params.insert("wt_select_3".to_string(), 4.0);
+    v2_plain.apply(&params, &gui_v2_plain, &bank);
+    assert_eq!(
+        rec_v2_plain.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+    assert_eq!(
+        rec_v2_plain.written_label(&params, "wt_select_1"),
+        "Digital Formant"
+    );
+    assert_eq!(
+        rec_v2_plain.written_label(&params, "wt_select_3"),
+        "Custom .WAV"
+    );
+
+    // 3. v1 patch with normalized params only (using non-default target oscillators):
+    //    0.0 -> Basic Shapes Interp, 0.25 -> Digital Formant, 1.0 -> Custom .WAV
+    let rec_v1 = Arc::new(RecordingGuiContext::default());
+    let gui_v1: Arc<dyn GuiContext> = rec_v1.clone();
+    let mut v1 = JSynPatch::default();
+    v1.version = 1;
+    v1.params.insert("wt_select_2".to_string(), 0.0);
+    v1.params.insert("wt_select_1".to_string(), 0.25);
+    v1.params.insert("wt_select_3".to_string(), 1.0);
+    v1.apply(&params, &gui_v1, &bank);
+    assert_eq!(
+        rec_v1.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+    assert_eq!(
+        rec_v1.written_label(&params, "wt_select_1"),
+        "Digital Formant"
+    );
+    assert_eq!(rec_v1.written_label(&params, "wt_select_3"), "Custom .WAV");
+
+    // 4. v3 patch keeps "Basic Shapes" (snapping) and "Basic Shapes Interp" distinct.
+    let rec_v3 = Arc::new(RecordingGuiContext::default());
+    let gui_v3: Arc<dyn GuiContext> = rec_v3.clone();
+    let mut v3 = JSynPatch::default();
+    v3.version = 3;
+    v3.enum_names
+        .insert("wt_select_1".to_string(), "Basic Shapes".to_string());
+    v3.enum_names
+        .insert("wt_select_2".to_string(), "Basic Shapes Interp".to_string());
+    v3.apply(&params, &gui_v3, &bank);
+    assert_eq!(rec_v3.written_label(&params, "wt_select_1"), "Basic Shapes");
+    assert_eq!(
+        rec_v3.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+}

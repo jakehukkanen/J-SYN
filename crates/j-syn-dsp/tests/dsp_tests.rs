@@ -21,6 +21,66 @@ fn factory_wavetables_have_valid_frames_and_mips() {
 }
 
 #[test]
+fn basic_shapes_snaps_cleanly_across_four_waveforms() {
+    let bank = WavetableBank::new();
+    let snapped = bank.factory_table(j_syn_dsp::FactoryWavetable::BasicShapes);
+    let interp = bank.factory_table(j_syn_dsp::FactoryWavetable::BasicShapesInterp);
+
+    assert_eq!(snapped.num_frames, 4);
+    assert!(!snapped.interpolate_frames);
+    assert_eq!(interp.num_frames, 64);
+    assert!(interp.interpolate_frames);
+
+    // Within each quarter, sample_2007, sample_hq, and fill_preview must be bit-for-bit identical.
+    let quarters = [
+        (0.0_f32, 0.249_f32),
+        (0.25_f32, 0.499_f32),
+        (0.50_f32, 0.749_f32),
+        (0.75_f32, 1.0_f32),
+    ];
+    for &(lo, hi) in &quarters {
+        let mut prev_lo = [0.0_f32; 64];
+        let mut prev_hi = [0.0_f32; 64];
+        snapped.fill_preview(lo, &mut prev_lo);
+        snapped.fill_preview(hi, &mut prev_hi);
+        assert_eq!(prev_lo, prev_hi, "fill_preview should snap in [{lo}, {hi}]");
+
+        for &p in &[0.0_f32, 0.125, 0.25, 0.5, 0.75, 0.99] {
+            assert_eq!(
+                snapped.sample_2007(lo, p).to_bits(),
+                snapped.sample_2007(hi, p).to_bits(),
+                "sample_2007 should snap in [{lo}, {hi}] at p={p}"
+            );
+            assert_eq!(
+                snapped.sample_hq(lo, p, 1e-4).to_bits(),
+                snapped.sample_hq(hi, p, 1e-4).to_bits(),
+                "sample_hq should snap in [{lo}, {hi}] at p={p}"
+            );
+        }
+    }
+
+    // Frame 0: Upwards Saw (-1 at p=0, positive near p=0.99)
+    assert!(snapped.sample_2007(0.0, 0.0) < -0.95);
+    assert!(snapped.sample_2007(0.0, 0.99) > 0.95);
+    assert!(snapped.sample_hq(0.0, 0.25, 1e-4) < -0.45);
+    assert!(snapped.sample_hq(0.0, 0.75, 1e-4) > 0.45);
+
+    // Frame 1: Sine (0 at p=0, +1 at p=0.25)
+    assert!(snapped.sample_2007(0.3, 0.0).abs() < 1e-4);
+    assert!((snapped.sample_2007(0.3, 0.25) - 1.0).abs() < 1e-4);
+
+    // Frame 2: Zero-crossing aligned Triangle (0 at p=0, +1 at p=0.25, 0 at p=0.5, -1 at p=0.75)
+    assert!(snapped.sample_2007(0.6, 0.0).abs() < 1e-4);
+    assert!((snapped.sample_2007(0.6, 0.25) - 1.0).abs() < 1e-4);
+    assert!(snapped.sample_2007(0.6, 0.5).abs() < 1e-4);
+    assert!((snapped.sample_2007(0.6, 0.75) + 1.0).abs() < 1e-4);
+
+    // Frame 3: Square (+1 at p=0.25, -1 at p=0.75)
+    assert!((snapped.sample_2007(0.9, 0.25) - 1.0).abs() < 1e-4);
+    assert!((snapped.sample_2007(0.9, 0.75) + 1.0).abs() < 1e-4);
+}
+
+#[test]
 fn engine_2007_and_hq_produce_clean_audio() {
     let bank = WavetableBank::new();
     for mode in [EngineMode::Vintage2007, EngineMode::Hq] {
@@ -219,14 +279,14 @@ fn phase_180_deg_cancels_0_deg_and_updates_realtime() {
     params.amp_attack_s = 0.001;
     params.amp_sustain = 1.0;
 
-    // OSC 1 at 0 deg, OSC 2 at 180 deg on identical pure sine (BasicShapes wt_pos = 0.0)
-    params.oscs[0].wt_pos = 0.0;
+    // OSC 1 at 0 deg, OSC 2 at 180 deg on identical pure sine (BasicShapes wt_pos = 0.3 -> Sine frame)
+    params.oscs[0].wt_pos = 0.3;
     params.oscs[0].level = 0.8;
     params.oscs[0].pan = 0.0;
     params.oscs[0].retrig = true;
     params.oscs[0].phase_offset = (0.0_f32 / 360.0).rem_euclid(1.0).fract();
 
-    params.oscs[1].wt_pos = 0.0;
+    params.oscs[1].wt_pos = 0.3;
     params.oscs[1].level = 0.8;
     params.oscs[1].pan = 0.0;
     params.oscs[1].retrig = true;
