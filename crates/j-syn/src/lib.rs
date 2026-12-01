@@ -143,11 +143,11 @@ impl JSynPlugin {
     }
 
     /// Populates `staging_params` and swaps it into `scratch_params` only if no preset commit
-    /// started or completed mid-snapshot (wait-free seqlock), eliminating torn parameter reads.
-    fn populate_scratch_params_if_consistent(&mut self, tempo_bpm: f32) -> bool {
+    /// started or completed mid-snapshot (wait-free seqlock), returning the exact snapshotted epoch.
+    fn populate_scratch_params_if_consistent(&mut self, tempo_bpm: f32) -> Option<u64> {
         let epoch_before = self.params.preset_load_epoch.load(Ordering::Acquire);
         if self.params.preset_loading.load(Ordering::Acquire) {
-            return false;
+            return None;
         }
         let next_choices = self.read_wt_choices();
         Self::populate_synth_params_into(&self.params, &mut self.staging_params, tempo_bpm);
@@ -155,15 +155,15 @@ impl JSynPlugin {
         if self.params.preset_loading.load(Ordering::Acquire)
             || self.params.preset_load_epoch.load(Ordering::Acquire) != epoch_before
         {
-            return false;
+            return None;
         }
         std::mem::swap(&mut self.scratch_params, &mut self.staging_params);
         self.last_wt_choices = next_choices;
-        true
+        Some(epoch_before)
     }
 
-    /// Block-entry transition state sync: freezes `scratch_params` and FX swap draining during
-    /// `preset_loading` or `FadingOut`, and starts/reverses fade-out when `preset_load_epoch` advances.
+    /// Block-entry transition state sync: freezes `scratch_params` during `preset_loading` or
+    /// `FadingOut`, and starts/reverses fade-out when `preset_load_epoch` advances.
     #[inline]
     fn begin_process_block_transition(&mut self, tempo_bpm: f32) {
         let loading = self.params.preset_loading.load(Ordering::Acquire);
@@ -189,35 +189,32 @@ impl JSynPlugin {
         }
 
         let is_fading_out = matches!(self.preset_transition, PresetTransition::FadingOut { .. });
-        self.engine.fx_swap_queue().set_fadeout_paused(is_fading_out);
-
         if !loading && !is_fading_out {
             let _ = self.populate_scratch_params_if_consistent(tempo_bpm);
         }
     }
 
     /// Per-sample transition boundary handler: at zero gain (`FadingOut` completion), performs
-    /// `engine.reset()`, loads the complete new preset snapshot, re-enables FX swap draining, and
-    /// enters `FadingIn`.
+    /// `engine.reset()`, loads the complete new preset snapshot, updates `applied_epoch` to
+    /// re-enable FX swap draining, and enters `FadingIn`.
     #[inline]
     fn advance_sample_transition(&mut self, tempo_bpm: f32) -> SampleTransitionAction {
         if let PresetTransition::FadingOut { pos, len } = self.preset_transition {
             if pos >= len {
-                if !self.params.preset_loading.load(Ordering::Acquire)
-                    && self.populate_scratch_params_if_consistent(tempo_bpm)
-                {
-                    self.last_preset_load_epoch =
-                        self.params.preset_load_epoch.load(Ordering::Acquire);
-                    self.engine.reset();
-                    self.engine.fx_swap_queue().set_fadeout_paused(false);
-                    self.preset_transition = PresetTransition::FadingIn {
-                        pos: 0,
-                        len: self.preset_fade_samples,
-                    };
-                    return SampleTransitionAction::Continue {
-                        is_fading_out: false,
-                        refresh_tables: true,
-                    };
+                if !self.params.preset_loading.load(Ordering::Acquire) {
+                    if let Some(epoch) = self.populate_scratch_params_if_consistent(tempo_bpm) {
+                        self.last_preset_load_epoch = epoch;
+                        self.engine.reset();
+                        self.engine.fx_swap_queue().set_applied_epoch(epoch);
+                        self.preset_transition = PresetTransition::FadingIn {
+                            pos: 0,
+                            len: self.preset_fade_samples,
+                        };
+                        return SampleTransitionAction::Continue {
+                            is_fading_out: false,
+                            refresh_tables: true,
+                        };
+                    }
                 }
                 // Another preset commit is actively in progress at zero gain: hold silence safely.
                 return SampleTransitionAction::HoldSilence;
@@ -420,6 +417,9 @@ impl Plugin for JSynPlugin {
         self.engine.reset();
         self.preset_fade_samples = (buffer_config.sample_rate * 0.003).round().max(1.0) as usize;
         self.last_preset_load_epoch = self.params.preset_load_epoch.load(Ordering::Acquire);
+        self.engine
+            .fx_swap_queue()
+            .set_applied_epoch(self.last_preset_load_epoch);
         self.preset_transition = PresetTransition::Steady;
         let _ = self.params.reconciled_fx_rack_order();
         self.populate_scratch_params(120.0);
@@ -435,7 +435,9 @@ impl Plugin for JSynPlugin {
     fn reset(&mut self) {
         self.engine.reset();
         self.preset_transition = PresetTransition::Steady;
-        self.engine.fx_swap_queue().set_fadeout_paused(false);
+        self.engine
+            .fx_swap_queue()
+            .set_applied_epoch(self.last_preset_load_epoch);
     }
 
     fn process(
@@ -905,15 +907,20 @@ mod tests {
             "FX swaps must remain paused during preset_loading"
         );
 
-        // 2. Commit completes: advance epoch and clear `preset_loading` / `commit_paused`.
-        plugin
-            .params
-            .preset_load_epoch
-            .fetch_add(1, Ordering::Release);
+        // 2. Commit completes: publish new epoch before clearing `commit_paused` / `preset_loading`.
+        let epoch_1 = plugin.params.preset_load_epoch.fetch_add(1, Ordering::Release) + 1;
+        swap_queue.set_commit_epoch(epoch_1);
         plugin.params.preset_loading.store(false, Ordering::Release);
         swap_queue.set_commit_paused(false);
 
-        // Next block enters FadingOut, holds `fadeout_paused` so FX swaps do NOT drain mid-fade.
+        // Even mid-block BEFORE the next `begin_process_block_transition()`, `commit_epoch != applied_epoch`
+        // keeps FX swap draining paused so queued engines cannot overwrite live FX mid-block.
+        assert!(
+            !swap_queue.is_rt_drain_allowed(),
+            "FX swaps must stay paused mid-block after guard drop until RT applies the new epoch"
+        );
+
+        // Next block enters FadingOut and continues holding FX swaps until reset completes.
         plugin.begin_process_block_transition(120.0);
         assert!(matches!(
             plugin.preset_transition,
@@ -983,10 +990,8 @@ mod tests {
         );
 
         // 4. Rapid back-to-back switch mid-FadingIn reverses smoothly into FadingOut.
-        plugin
-            .params
-            .preset_load_epoch
-            .fetch_add(1, Ordering::Release);
+        let epoch_2 = plugin.params.preset_load_epoch.fetch_add(1, Ordering::Release) + 1;
+        swap_queue.set_commit_epoch(epoch_2);
         plugin.begin_process_block_transition(120.0);
         assert!(matches!(
             plugin.preset_transition,

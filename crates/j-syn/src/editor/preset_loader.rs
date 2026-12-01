@@ -141,9 +141,12 @@ impl UiData {
             &self.mod_ui.fx_swap_queue,
             prev_active_masks,
         );
-        self.params
+        let new_epoch = self
+            .params
             .preset_load_epoch
-            .fetch_add(1, Ordering::Release);
+            .fetch_add(1, Ordering::Release)
+            + 1;
+        self.mod_ui.fx_swap_queue.set_commit_epoch(new_epoch);
         drop(guard);
 
         self.fx_menu.kind = FxOverlayMenuKind::None;
@@ -170,9 +173,12 @@ impl UiData {
             &self.mod_ui.fx_swap_queue,
             prev_active_masks,
         );
-        self.params
+        let new_epoch = self
+            .params
             .preset_load_epoch
-            .fetch_add(1, Ordering::Release);
+            .fetch_add(1, Ordering::Release)
+            + 1;
+        self.mod_ui.fx_swap_queue.set_commit_epoch(new_epoch);
         drop(guard);
 
         self.fx_menu.kind = FxOverlayMenuKind::None;

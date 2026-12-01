@@ -4,7 +4,7 @@
 
 use std::cell::UnsafeCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -468,7 +468,8 @@ pub struct FxEngineSwapQueue {
     provision_mask: [AtomicU32; NUM_FX_BUSES],
     sample_rate_bits: AtomicU32,
     commit_paused: AtomicBool,
-    fadeout_paused: AtomicBool,
+    commit_epoch: AtomicU64,
+    applied_epoch: AtomicU64,
 }
 
 impl FxEngineSwapQueue {
@@ -481,7 +482,8 @@ impl FxEngineSwapQueue {
             provision_mask: std::array::from_fn(|_| AtomicU32::new(0)),
             sample_rate_bits: AtomicU32::new(sample_rate.max(1_000.0).to_bits()),
             commit_paused: AtomicBool::new(false),
-            fadeout_paused: AtomicBool::new(false),
+            commit_epoch: AtomicU64::new(0),
+            applied_epoch: AtomicU64::new(0),
         }
     }
 
@@ -491,16 +493,25 @@ impl FxEngineSwapQueue {
         self.commit_paused.store(paused, Ordering::Release);
     }
 
-    /// Audio thread (wait-free): pauses swap draining while the previous preset is fading out.
+    /// Non-RT: publishes the latest committed preset epoch before clearing `commit_paused`,
+    /// keeping swap draining held across any in-progress audio block and fade-out until RT catches up.
     #[inline]
-    pub fn set_fadeout_paused(&self, paused: bool) {
-        self.fadeout_paused.store(paused, Ordering::Release);
+    pub fn set_commit_epoch(&self, epoch: u64) {
+        self.commit_epoch.store(epoch, Ordering::Release);
+    }
+
+    /// Audio thread (wait-free): publishes the preset epoch currently active in the audio engine.
+    #[inline]
+    pub fn set_applied_epoch(&self, epoch: u64) {
+        self.applied_epoch.store(epoch, Ordering::Release);
     }
 
     /// Audio thread (wait-free): returns `true` when queued FX swaps may be installed immediately.
     #[inline]
     pub fn is_rt_drain_allowed(&self) -> bool {
-        !self.commit_paused.load(Ordering::Acquire) && !self.fadeout_paused.load(Ordering::Acquire)
+        !self.commit_paused.load(Ordering::Acquire)
+            && self.commit_epoch.load(Ordering::Acquire)
+                == self.applied_epoch.load(Ordering::Acquire)
     }
 
     #[inline]
