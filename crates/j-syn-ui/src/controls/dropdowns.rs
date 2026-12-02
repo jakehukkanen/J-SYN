@@ -386,6 +386,209 @@ where
     )
 }
 
+pub struct EnumDropdownCategory<E: 'static> {
+    pub name: &'static str,
+    pub items: &'static [(&'static str, E)],
+}
+
+#[derive(Lens)]
+struct CascadingMenuState {
+    open_category: Option<usize>,
+}
+
+enum CascadingMenuEvent {
+    Open(Option<usize>),
+    Toggle(usize),
+}
+
+impl Model for CascadingMenuState {
+    fn event(&mut self, _cx: &mut EventContext, event: &mut Event) {
+        event.map(|ev, meta| {
+            match *ev {
+                CascadingMenuEvent::Open(cat) => {
+                    if self.open_category != cat {
+                        self.open_category = cat;
+                    }
+                }
+                CascadingMenuEvent::Toggle(cat) => {
+                    self.open_category = if self.open_category == Some(cat) {
+                        None
+                    } else {
+                        Some(cat)
+                    };
+                }
+            }
+            meta.consume();
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_categorized_enum_dropdown<'a, L, Params, E, P, FMap>(
+    cx: &'a mut Context,
+    params_lens: L,
+    params: Arc<Params>,
+    gui_context: Arc<dyn GuiContext>,
+    params_to_param: FMap,
+    trigger_items: &'static [(&'static str, E)],
+    root_items: &'static [(&'static str, E)],
+    categories: &'static [EnumDropdownCategory<E>],
+) -> Handle<'a, ScrollDropdown>
+where
+    L: Lens<Target = Arc<Params>> + Clone,
+    Params: Send + Sync + 'static,
+    E: Enum + Copy + PartialEq + Send + Sync + 'static,
+    P: Param<Plain = E> + 'static,
+    FMap: Fn(&Arc<Params>) -> &P + Copy + Send + Sync + 'static,
+{
+    let p_scroll = params.clone();
+    let g_scroll = gui_context.clone();
+
+    ScrollDropdown::new(
+        cx,
+        move |cx, delta| {
+            if trigger_items.is_empty() {
+                return;
+            }
+            let param = params_to_param(&p_scroll);
+            let cur = param.unmodulated_plain_value();
+            let pos = trigger_items
+                .iter()
+                .position(|&(_, v)| v == cur)
+                .unwrap_or(0);
+            let next =
+                (pos as isize + delta).clamp(0, trigger_items.len() as isize - 1) as usize;
+            if next != pos {
+                let setter = ParamSetter::new(g_scroll.as_ref());
+                setter.begin_set_parameter(param);
+                setter.set_parameter(param, trigger_items[next].1);
+                setter.end_set_parameter(param);
+                cx.emit(UiKitEvent::ModUiChanged);
+            }
+        },
+        move |cx| {
+            CascadingMenuState {
+                open_category: None,
+            }
+            .build(cx);
+            let lens_trig = params_lens.clone();
+            Dropdown::new(
+                cx,
+                move |cx| {
+                    let text_lens = lens_trig.map(move |params| {
+                        let param = params_to_param(params);
+                        let cur = param.unmodulated_plain_value();
+                        trigger_items
+                            .iter()
+                            .find(|&&(_, v)| v == cur)
+                            .map(|&(lbl, _)| lbl.to_string())
+                            .unwrap_or_else(|| {
+                                param.normalized_value_to_string(
+                                    param.modulated_normalized_value(),
+                                    true,
+                                )
+                            })
+                    });
+                    HStack::new(cx, move |cx| {
+                        build_dropdown_trigger_labels(cx, text_lens);
+                    })
+                    .width(Stretch(1.0))
+                    .height(Stretch(1.0))
+                    .child_top(Pixels(0.0))
+                    .child_bottom(Pixels(0.0))
+                    .overflow(Overflow::Hidden)
+                },
+                move |cx| {
+                    let p_root = params.clone();
+                    let g_root = gui_context.clone();
+                    let p_sub = params.clone();
+                    let g_sub = gui_context.clone();
+
+                    HStack::new(cx, move |cx| {
+                        VStack::new(cx, move |cx| {
+                            for &(label, val) in root_items {
+                                let p_ref = p_root.clone();
+                                let g_ref = g_root.clone();
+                                bold_label(cx, label, "dropdown-item")
+                                    .on_hover(|cx| {
+                                        cx.emit(CascadingMenuEvent::Open(None));
+                                    })
+                                    .on_press(move |cx| {
+                                        let setter = ParamSetter::new(g_ref.as_ref());
+                                        let param = params_to_param(&p_ref);
+                                        setter.begin_set_parameter(param);
+                                        setter.set_parameter(param, val);
+                                        setter.end_set_parameter(param);
+                                        cx.emit(UiKitEvent::ModUiChanged);
+                                        cx.emit(CascadingMenuEvent::Open(None));
+                                        cx.emit(PopupEvent::Close);
+                                    });
+                            }
+                            for (cat_idx, cat) in categories.iter().enumerate() {
+                                HStack::new(cx, move |cx| {
+                                    bold_label(cx, cat.name, "dropdown-folder")
+                                        .width(Stretch(1.0))
+                                        .height(Auto)
+                                        .hoverable(false);
+                                    VectorArrow::caret(cx, ArrowDir::Right, "dropdown-folder")
+                                        .width(Pixels(10.0))
+                                        .height(Stretch(1.0));
+                                })
+                                .col_between(Pixels(3.0))
+                                .class("dropdown-folder")
+                                .toggle_class(
+                                    "dropdown-folder-open",
+                                    CascadingMenuState::open_category
+                                        .map(move |open| *open == Some(cat_idx)),
+                                )
+                                .on_hover(move |cx| {
+                                    cx.emit(CascadingMenuEvent::Open(Some(cat_idx)));
+                                })
+                                .on_press(move |cx| {
+                                    cx.emit(CascadingMenuEvent::Toggle(cat_idx));
+                                });
+                            }
+                        })
+                        .class("dropdown-scroll-content")
+                        .class("dropdown-cascade-pane-compact");
+
+                        Binding::new(cx, CascadingMenuState::open_category, move |cx, open_lens| {
+                            let open_cat = open_lens.get(cx);
+                            if let Some(cat_idx) = open_cat
+                                && let Some(cat) = categories.get(cat_idx)
+                            {
+                                let p_s = p_sub.clone();
+                                let g_s = g_sub.clone();
+                                VStack::new(cx, move |cx| {
+                                    for &(label, val) in cat.items {
+                                        let p_ref = p_s.clone();
+                                        let g_ref = g_s.clone();
+                                        bold_label(cx, label, "dropdown-item").on_press(
+                                            move |cx| {
+                                                let setter = ParamSetter::new(g_ref.as_ref());
+                                                let param = params_to_param(&p_ref);
+                                                setter.begin_set_parameter(param);
+                                                setter.set_parameter(param, val);
+                                                setter.end_set_parameter(param);
+                                                cx.emit(UiKitEvent::ModUiChanged);
+                                                cx.emit(CascadingMenuEvent::Open(None));
+                                                cx.emit(PopupEvent::Close);
+                                            },
+                                        );
+                                    }
+                                })
+                                .class("dropdown-scroll-content")
+                                .class("dropdown-cascade-subpane-compact");
+                            }
+                        });
+                    })
+                    .class("dropdown-cascade");
+                },
+            )
+        },
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_prefixed_enum_dropdown<'a, L, Params, E, P, FMap>(
     cx: &'a mut Context,

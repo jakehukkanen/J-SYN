@@ -405,6 +405,21 @@ dropdown popup {
   child-left: 4px;
 }
 
+.dropdown-cascade-pane-compact {
+  width: 112px;
+  height: auto;
+  max-height: 220px;
+}
+
+.dropdown-cascade-subpane-compact {
+  width: 112px;
+  height: auto;
+  max-height: 220px;
+  border-left-width: 1px;
+  border-color: #524336;
+  child-left: 4px;
+}
+
 .dropdown-folder {
   width: 1s;
   height: 21px;

@@ -8,9 +8,9 @@ use nih_plug::prelude::{FloatParam, GuiContext};
 use nih_plug_vizia::vizia::prelude::*;
 
 use super::controls::{
-    build_enum_dropdown, build_flex_knob_cell_mod_dim, build_inline_pill_cell,
+    build_categorized_enum_dropdown, build_flex_knob_cell_mod_dim, build_inline_pill_cell,
     build_inline_pill_cell_mod, build_pitch_tuning_group, build_ratio_tuning_row,
-    build_wavetable_dropdown, step_wavetable, ArrowButton, ArrowDir,
+    build_wavetable_dropdown, step_wavetable, ArrowButton, ArrowDir, EnumDropdownCategory,
 };
 use super::mod_bar::ModUiState;
 use super::scope::WavetableScope;
@@ -63,6 +63,35 @@ pub(super) fn build_osc_panel(
         ("RM 2", WarpModeParam::Rm2),
         ("RM 3", WarpModeParam::Rm3),
         ("RM 4", WarpModeParam::Rm4),
+    ];
+    const WARP_ROOT_ITEMS: &[(&str, WarpModeParam)] = &[("Off", WarpModeParam::None)];
+    const WARP_CATEGORIES: &[EnumDropdownCategory<WarpModeParam>] = &[
+        EnumDropdownCategory {
+            name: "Warp",
+            items: &[
+                ("Bend-", WarpModeParam::BendMinus),
+                ("Bend+", WarpModeParam::BendPlus),
+                ("Spectrum", WarpModeParam::Spectrum),
+            ],
+        },
+        EnumDropdownCategory {
+            name: "FM",
+            items: &[
+                ("FM 1", WarpModeParam::Fm1),
+                ("FM 2", WarpModeParam::Fm2),
+                ("FM 3", WarpModeParam::Fm3),
+                ("FM 4", WarpModeParam::Fm4),
+            ],
+        },
+        EnumDropdownCategory {
+            name: "RM",
+            items: &[
+                ("RM 1", WarpModeParam::Rm1),
+                ("RM 2", WarpModeParam::Rm2),
+                ("RM 3", WarpModeParam::Rm3),
+                ("RM 4", WarpModeParam::Rm4),
+            ],
+        },
     ];
 
     let osc_label = match osc_idx {
@@ -283,22 +312,26 @@ pub(super) fn build_osc_panel(
                         .width(Stretch(1.0))
                         .height(Pixels(tokens::PILL_H));
 
-                    build_enum_dropdown(
+                    build_categorized_enum_dropdown(
                         cx,
                         p_right.clone(),
                         gui_right.clone(),
                         move |p| &get_osc(p, osc_idx).warp1_mode,
                         WARP_ITEMS,
+                        WARP_ROOT_ITEMS,
+                        WARP_CATEGORIES,
                     )
                     .width(Stretch(1.0))
                     .height(Pixels(tokens::PILL_H));
 
-                    build_enum_dropdown(
+                    build_categorized_enum_dropdown(
                         cx,
                         p_right,
                         gui_right,
                         move |p| &get_osc(p, osc_idx).warp2_mode,
                         WARP_ITEMS,
+                        WARP_ROOT_ITEMS,
+                        WARP_CATEGORIES,
                     )
                     .width(Stretch(1.0))
                     .height(Pixels(tokens::PILL_H));
