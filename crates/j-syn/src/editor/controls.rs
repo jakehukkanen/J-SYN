@@ -9,8 +9,8 @@ use nih_plug_vizia::vizia::prelude::*;
 use nih_plug_vizia::widgets::param_base::ParamWidgetBase;
 
 pub(crate) use j_syn_ui::controls::{
-    ArrowButton, ArrowDir, CheckIcon, CollapseButton, CrossButton, GearIcon, ScrollDropdown,
-    bold_label, build_directory_tree_items, build_directory_tree_panes,
+    ArrowButton, ArrowDir, CheckIcon, CollapseButton, CrossButton, EnumDropdownCategory, GearIcon,
+    ScrollDropdown, bold_label, build_directory_tree_items, build_directory_tree_panes,
     build_dropdown_trigger_labels, build_flex_knob_cell, build_flex_knob_cell_mod,
     build_flex_knob_cell_mod_dim, build_flex_knob_cell_mod_dim_tooltip,
     build_flex_knob_cell_mod_fmt, build_flex_pill_cell, build_header_knob_cell,
@@ -23,6 +23,33 @@ pub(crate) use j_syn_ui::controls::{
 use super::mod_bar::ModUiState;
 use super::{BottomTab, CenterStageTab, UiData, UiEvent};
 use crate::{JSynPluginParams, WavetableChoice};
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_categorized_enum_dropdown<'a, E, P, FMap>(
+    cx: &'a mut Context,
+    params: Arc<JSynPluginParams>,
+    gui_context: Arc<dyn GuiContext>,
+    params_to_param: FMap,
+    trigger_items: &'static [(&'static str, E)],
+    root_items: &'static [(&'static str, E)],
+    categories: &'static [EnumDropdownCategory<E>],
+) -> Handle<'a, ScrollDropdown>
+where
+    E: Enum + Copy + PartialEq + Send + Sync + 'static,
+    P: Param<Plain = E> + 'static,
+    FMap: Fn(&Arc<JSynPluginParams>) -> &P + Copy + Send + Sync + 'static,
+{
+    j_syn_ui::controls::build_categorized_enum_dropdown(
+        cx,
+        UiData::params,
+        params,
+        gui_context,
+        params_to_param,
+        trigger_items,
+        root_items,
+        categories,
+    )
+}
 
 pub(crate) fn build_enum_dropdown<'a, E, P, FMap>(
     cx: &'a mut Context,
