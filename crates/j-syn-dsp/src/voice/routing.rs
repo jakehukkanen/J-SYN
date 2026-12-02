@@ -11,8 +11,7 @@ use crate::insert::{
 use crate::mod_matrix::{ModDestination, NUM_VOICE_MOD_DESTS};
 use crate::noise::{NoiseParams, NoiseState};
 use crate::oscillator::{
-    EngineMode, ModSource, OscParams, OscillatorState, osc_hz_offset_from_norm,
-    osc_hz_offset_to_norm,
+    EngineMode, OscParams, OscillatorState, osc_hz_offset_from_norm, osc_hz_offset_to_norm,
 };
 use crate::wavetable::Wavetable;
 
@@ -108,10 +107,10 @@ fn apply_osc_modulation(
     let mut out = *osc_p;
     out.wt_pos = (overrides.osc_wt_pos[idx] + mod_offsets[ModDestination::osc_wt_pos(idx).index()])
         .clamp(0.0, 1.0);
-    out.warp_amount = (overrides.osc_warp_amount[idx]
+    out.warp1_amount = (overrides.osc_warp1_amount[idx]
         + mod_offsets[ModDestination::osc_warp(idx).index()])
     .clamp(0.0, 1.0);
-    out.mod_depth = (overrides.osc_mod_depth[idx]
+    out.warp2_amount = (overrides.osc_warp2_amount[idx]
         + mod_offsets[ModDestination::osc_mod_depth(idx).index()])
     .clamp(0.0, 1.0);
     out.pan = (out.pan + mod_offsets[ModDestination::osc_pan(idx).index()] * 2.0).clamp(-1.0, 1.0);
@@ -310,11 +309,18 @@ pub(super) fn process_voice_bus<F: StereoFilterStage>(
     }
     for _ in 0..3 {
         for i in 0..4 {
-            if osc_active[i]
-                && let Some(src_idx) = mod_oscs[i].mod_source.osc_index()
-                && mod_oscs[src_idx].enabled
-            {
-                osc_active[src_idx] = true;
+            if osc_active[i] {
+                for src_idx in [
+                    mod_oscs[i].warp1_mode.mod_source_osc_index(),
+                    mod_oscs[i].warp2_mode.mod_source_osc_index(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if mod_oscs[src_idx].enabled {
+                        osc_active[src_idx] = true;
+                    }
+                }
             }
         }
     }
@@ -322,7 +328,7 @@ pub(super) fn process_voice_bus<F: StereoFilterStage>(
     // Evaluate oscillators 1 -> 4 sequentially for zero-latency forward / 1-sample feedback cross-PM.
     for a in 0..4 {
         if !osc_active[a] {
-            oscillators[a].fb_lp_state = 0.0;
+            oscillators[a].fb_lp_state = [0.0; 2];
             oscillators[a].fb_dc_x1 = 0.0;
             oscillators[a].fb_dc_y1 = 0.0;
             osc_out[a] = 0.0;
@@ -330,41 +336,21 @@ pub(super) fn process_voice_bus<F: StereoFilterStage>(
         }
         let osc_p = mod_oscs[a];
 
-        let (mod_sig, is_fb) = match osc_p.mod_source {
-            ModSource::Off => (0.0, false),
-            ModSource::Osc1 => {
-                let b = 0;
+        let mut mod_sigs = [0.0_f32; 2];
+        let mut is_fbs = [false; 2];
+        for (s, mode) in [osc_p.warp1_mode, osc_p.warp2_mode]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(b) = mode.mod_source_osc_index() {
                 if b < a {
-                    (osc_out[b], false)
+                    mod_sigs[s] = osc_out[b];
                 } else {
-                    (prev_osc_out[b], true)
+                    mod_sigs[s] = prev_osc_out[b];
+                    is_fbs[s] = true;
                 }
             }
-            ModSource::Osc2 => {
-                let b = 1;
-                if b < a {
-                    (osc_out[b], false)
-                } else {
-                    (prev_osc_out[b], true)
-                }
-            }
-            ModSource::Osc3 => {
-                let b = 2;
-                if b < a {
-                    (osc_out[b], false)
-                } else {
-                    (prev_osc_out[b], true)
-                }
-            }
-            ModSource::Osc4 => {
-                let b = 3;
-                if b < a {
-                    (osc_out[b], false)
-                } else {
-                    (prev_osc_out[b], true)
-                }
-            }
-        };
+        }
 
         let osc_hz = if osc_p.keytrack { base_hz } else { C3_HZ };
         let (raw, l, r) = oscillators[a].process_sample(
@@ -374,8 +360,8 @@ pub(super) fn process_voice_bus<F: StereoFilterStage>(
             osc_hz,
             sample_rate,
             params.engine_mode,
-            mod_sig,
-            is_fb,
+            mod_sigs,
+            is_fbs,
         );
         osc_out[a] = raw;
         if osc_p.level > 0.0001 {

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use j_syn_dsp::{
-    AdsrStage, AmpAdsr, EngineMode, ModSource, ModType, PolyMode, SynthEngine, SynthParams,
-    WarpMode, Wavetable, WavetableBank, FRAME_LEN, MAX_VOICES, NUM_MIP_LEVELS,
+    AdsrStage, AmpAdsr, EngineMode, PolyMode, SynthEngine, SynthParams, WarpMode, Wavetable,
+    WavetableBank, FRAME_LEN, MAX_VOICES, NUM_MIP_LEVELS,
 };
 
 #[test]
@@ -107,20 +107,17 @@ fn pre_fader_cross_pm_and_feedback_stability() {
 
     // OSC 1 is silent (level = 0.0) but enabled, modulating OSC 2 via PM
     params.oscs[0].level = 0.0;
-    params.oscs[0].mod_source = ModSource::Osc2; // backward mod 2 -> 1
-    params.oscs[0].mod_type = ModType::Pm;
-    params.oscs[0].mod_depth = 0.9;
+    params.oscs[0].warp2_mode = WarpMode::Fm2; // backward mod 2 -> 1
+    params.oscs[0].warp2_amount = 0.9;
 
     params.oscs[1].level = 0.8;
-    params.oscs[1].mod_source = ModSource::Osc1; // forward mod 1 -> 2
-    params.oscs[1].mod_type = ModType::Pm;
-    params.oscs[1].mod_depth = 0.85;
+    params.oscs[1].warp2_mode = WarpMode::Fm1; // forward mod 1 -> 2
+    params.oscs[1].warp2_amount = 0.85;
 
     // Self-modulation on OSC 3
     params.oscs[2].level = 0.5;
-    params.oscs[2].mod_source = ModSource::Osc3;
-    params.oscs[2].mod_type = ModType::Pm;
-    params.oscs[2].mod_depth = 1.0;
+    params.oscs[2].warp2_mode = WarpMode::Fm3;
+    params.oscs[2].warp2_amount = 1.0;
 
     engine.note_on(0, 57, 1.0, None, &params);
     let mut peak = 0.0_f32;
@@ -214,21 +211,17 @@ fn adsr_envelope_lifecycle() {
 #[test]
 fn warp_modes_produce_finite_audio() {
     let bank = WavetableBank::new();
-    for mode in [
-        WarpMode::None,
-        WarpMode::BendMinus,
-        WarpMode::BendPlus,
-        WarpMode::Spectrum,
-    ] {
+    for idx in 0..12 {
+        let mode = WarpMode::from_index(idx);
         let mut engine = SynthEngine::new(48000.0);
         let mut params = SynthParams::default();
-        params.oscs[0].warp_mode = mode;
-        params.oscs[0].warp_amount = 0.75;
+        params.oscs[0].warp1_mode = mode;
+        params.oscs[0].warp1_amount = 0.75;
         params.oscs[0].unison = 4;
         engine.note_on(0, 64, 0.9, None, &params);
         for _ in 0..512 {
             let (l, r) = engine.process_sample(&params, &bank);
-            assert!(l.is_finite() && r.is_finite());
+            assert!(l.is_finite() && r.is_finite(), "Non-finite output for {mode:?}");
         }
     }
 }
@@ -377,9 +370,8 @@ fn cross_mod_immediate_and_bidirectional() {
 
         // Now enable OSC 2 -> OSC 1 PM immediately on the already-playing voice
         let mut params_mod = params_base;
-        params_mod.oscs[0].mod_source = ModSource::Osc2;
-        params_mod.oscs[0].mod_type = ModType::Pm;
-        params_mod.oscs[0].mod_depth = 0.9;
+        params_mod.oscs[0].warp2_mode = WarpMode::Fm2;
+        params_mod.oscs[0].warp2_amount = 0.9;
 
         let mut diff_energy = 0.0_f32;
         for _ in 0..512 {
@@ -414,9 +406,8 @@ fn cross_mod_immediate_and_bidirectional() {
         }
 
         let mut params_mod = params_base;
-        params_mod.oscs[1].mod_source = ModSource::Osc1;
-        params_mod.oscs[1].mod_type = ModType::Rm;
-        params_mod.oscs[1].mod_depth = 0.9;
+        params_mod.oscs[1].warp2_mode = WarpMode::Rm1;
+        params_mod.oscs[1].warp2_amount = 0.9;
 
         let mut diff_energy = 0.0_f32;
         for _ in 0..512 {
@@ -461,25 +452,24 @@ fn bend_warp_is_symmetric_around_center() {
 }
 
 #[test]
-fn mod_order_pm_then_warp_differs_from_warp_then_pm() {
-    use j_syn_dsp::{ModOrder, ModSource, ModType};
+fn dual_warp_order_fm_then_bend_differs_from_bend_then_fm() {
     let bank = WavetableBank::new();
 
     let mut base_params = SynthParams::default();
-    base_params.oscs[0].level = 0.75;
     base_params.oscs[0].level = 0.0;
-    base_params.oscs[1].level = 0.75;
     base_params.oscs[1].level = 1.0;
-    base_params.oscs[1].mod_source = ModSource::Osc1;
-    base_params.oscs[1].mod_type = ModType::Pm;
-    base_params.oscs[1].mod_depth = 0.65;
-    base_params.oscs[1].warp_mode = WarpMode::BendPlus;
-    base_params.oscs[1].warp_amount = 0.75;
 
     let mut params_a = base_params;
-    params_a.oscs[1].mod_order = ModOrder::PmThenWarp;
+    params_a.oscs[1].warp1_mode = WarpMode::Fm1;
+    params_a.oscs[1].warp1_amount = 0.65;
+    params_a.oscs[1].warp2_mode = WarpMode::BendPlus;
+    params_a.oscs[1].warp2_amount = 0.75;
+
     let mut params_b = base_params;
-    params_b.oscs[1].mod_order = ModOrder::WarpThenPm;
+    params_b.oscs[1].warp1_mode = WarpMode::BendPlus;
+    params_b.oscs[1].warp1_amount = 0.75;
+    params_b.oscs[1].warp2_mode = WarpMode::Fm1;
+    params_b.oscs[1].warp2_amount = 0.65;
 
     let mut eng_a = SynthEngine::new(48_000.0);
     let mut eng_b = SynthEngine::new(48_000.0);
@@ -495,7 +485,76 @@ fn mod_order_pm_then_warp_differs_from_warp_then_pm() {
     }
     assert!(
         diff_energy > 0.1,
-        "Expected PM -> Warp and Warp -> PM to produce distinct waveforms, diff={diff_energy}"
+        "Expected FM -> Bend+ and Bend+ -> FM to produce distinct waveforms, diff={diff_energy}"
+    );
+}
+
+#[test]
+fn dual_warp_bend_spectrum_fm_rm_and_dual_feedback_produce_finite_audio() {
+    let bank = WavetableBank::new();
+    let combos = [
+        (WarpMode::BendPlus, 0.7, WarpMode::Spectrum, 0.6),
+        (WarpMode::Spectrum, 0.6, WarpMode::Spectrum, 0.5),
+        (WarpMode::Fm2, 0.65, WarpMode::Rm3, 0.8),
+        (WarpMode::Fm2, 0.5, WarpMode::Fm3, 0.5),
+    ];
+
+    let render_combo = |w1: WarpMode, a1: f32, w2: WarpMode, a2: f32| -> Vec<f32> {
+        let mut engine = SynthEngine::new(48_000.0);
+        let mut params = SynthParams::default();
+        params.oscs[0].level = 0.8;
+        params.oscs[0].warp1_mode = w1;
+        params.oscs[0].warp1_amount = a1;
+        params.oscs[0].warp2_mode = w2;
+        params.oscs[0].warp2_amount = a2;
+        params.oscs[1].level = 0.0;
+        params.oscs[1].pitch_semitones = 7.0;
+        params.oscs[2].level = 0.0;
+        params.oscs[2].pitch_semitones = 12.0;
+
+        engine.note_on(0, 60, 1.0, None, &params);
+        let mut out = Vec::with_capacity(1024);
+        let mut peak = 0.0_f32;
+        for _ in 0..1024 {
+            let (l, r) = engine.process_sample(&params, &bank);
+            assert!(
+                l.is_finite() && r.is_finite(),
+                "Non-finite audio for ({w1:?}, {w2:?})"
+            );
+            peak = peak.max(l.abs()).max(r.abs());
+            out.push(l);
+        }
+        assert!(peak > 0.05, "Expected non-silent audio for ({w1:?}, {w2:?})");
+        out
+    };
+
+    for (w1, a1, w2, a2) in combos {
+        let _ = render_combo(w1, a1, w2, a2);
+    }
+
+    // Verify WARP2 actively contributes when paired with a feedback FM1 tap
+    let fm2_only_50 = render_combo(WarpMode::Fm2, 0.5, WarpMode::None, 0.0);
+    let fm2_and_fm3 = render_combo(WarpMode::Fm2, 0.5, WarpMode::Fm3, 0.5);
+    let diff_fm: f32 = fm2_only_50
+        .iter()
+        .zip(&fm2_and_fm3)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum();
+    assert!(
+        diff_fm > 0.1,
+        "Expected (Fm2, Fm3) to differ from (Fm2, None), diff={diff_fm}"
+    );
+
+    let fm2_only_65 = render_combo(WarpMode::Fm2, 0.65, WarpMode::None, 0.0);
+    let fm2_and_rm3 = render_combo(WarpMode::Fm2, 0.65, WarpMode::Rm3, 0.8);
+    let diff_rm: f32 = fm2_only_65
+        .iter()
+        .zip(&fm2_and_rm3)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum();
+    assert!(
+        diff_rm > 0.1,
+        "Expected (Fm2, Rm3) to differ from (Fm2, None), diff={diff_rm}"
     );
 }
 
@@ -1785,11 +1844,11 @@ fn osc_pitch_range_minus_48_to_plus_48_and_auto_sleep() {
     chain_base.filters[0].enabled = false;
     chain_base.filters[1].enabled = false;
     chain_base.oscs[0].level = 0.8;
-    chain_base.oscs[0].mod_source = ModSource::Osc2;
-    chain_base.oscs[0].mod_depth = 0.7;
+    chain_base.oscs[0].warp2_mode = WarpMode::Fm2;
+    chain_base.oscs[0].warp2_amount = 0.7;
     chain_base.oscs[1].level = 0.0;
-    chain_base.oscs[1].mod_source = ModSource::Osc3;
-    chain_base.oscs[1].mod_depth = 0.8;
+    chain_base.oscs[1].warp2_mode = WarpMode::Fm3;
+    chain_base.oscs[1].warp2_amount = 0.8;
     chain_base.oscs[2].level = 0.0;
     chain_base.oscs[2].pitch_semitones = 7.0;
 

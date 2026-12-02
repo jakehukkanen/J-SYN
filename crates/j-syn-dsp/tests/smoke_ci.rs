@@ -4,7 +4,7 @@ use j_syn_dsp::{
     DirectDest, EngineMode, FactoryWavetable, FilterBusDest, FilterMode, FilterParams,
     FilterRouting, FilterSlope, FilterState, FxBusParams, FxBusTopology, FxRackParams, FxRackState,
     FxSlotParams, FxType, InsertMode, MAX_FX_STACK, ModDestination, ModMatrixSource, ModSeqMode,
-    ModSeqRetrig, ModSlot, ModSource, NUM_MOD_DESTS, OscPitchMode, SynthEngine, SynthParams,
+    ModSeqRetrig, ModSlot, NUM_MOD_DESTS, OscPitchMode, SynthEngine, SynthParams, WarpMode,
     WavetableBank,
 };
 
@@ -367,8 +367,8 @@ fn deterministic_scenarios_cross_platform_invariants() {
     fm_p.oscs[1].level = 0.0;
     fm_p.oscs[1].pitch_mode = OscPitchMode::Ratio;
     fm_p.oscs[1].ratio = 2.0;
-    fm_p.oscs[0].mod_source = ModSource::Osc2;
-    fm_p.oscs[0].mod_depth = 0.45;
+    fm_p.oscs[0].warp2_mode = WarpMode::Fm2;
+    fm_p.oscs[0].warp2_amount = 0.45;
     fm_p.modseqs[0].mode = ModSeqMode::Performer;
     fm_p.modseqs[0].retrig = ModSeqRetrig::PolyVoice;
     fm_p.mod_matrix.slots[0] = ModSlot {

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use j_syn_dsp::{
     DirectDest, FactoryWavetable, FilterBusDest, FilterParams, FilterRouting, FilterSlope,
-    InsertMode, InsertParams, InsertPosition, ModOrder, ModSource, ModType, NoiseParams, NoiseType,
-    OscParams, OscPitchMode, RoutingParams, WarpMode,
+    InsertMode, InsertParams, InsertPosition, NoiseParams, NoiseType, OscParams, OscPitchMode,
+    RoutingParams, WarpMode,
 };
 pub use j_syn_ui::fx_units::FilterModeParam;
 use nih_plug::prelude::*;
@@ -69,25 +69,8 @@ impl WavetableChoice {
 }
 
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModOrderParam {
-    #[name = "FM>W"]
-    PmThenWarp,
-    #[name = "W>FM"]
-    WarpThenPm,
-}
-
-impl From<ModOrderParam> for ModOrder {
-    fn from(val: ModOrderParam) -> Self {
-        match val {
-            ModOrderParam::PmThenWarp => ModOrder::PmThenWarp,
-            ModOrderParam::WarpThenPm => ModOrder::WarpThenPm,
-        }
-    }
-}
-
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarpModeParam {
-    #[name = "None"]
+    #[name = "Off"]
     None,
     #[name = "B-"]
     BendMinus,
@@ -95,6 +78,22 @@ pub enum WarpModeParam {
     BendPlus,
     #[name = "SP"]
     Spectrum,
+    #[name = "FM 1"]
+    Fm1,
+    #[name = "FM 2"]
+    Fm2,
+    #[name = "FM 3"]
+    Fm3,
+    #[name = "FM 4"]
+    Fm4,
+    #[name = "RM 1"]
+    Rm1,
+    #[name = "RM 2"]
+    Rm2,
+    #[name = "RM 3"]
+    Rm3,
+    #[name = "RM 4"]
+    Rm4,
 }
 
 impl From<WarpModeParam> for WarpMode {
@@ -104,30 +103,16 @@ impl From<WarpModeParam> for WarpMode {
             WarpModeParam::BendMinus => WarpMode::BendMinus,
             WarpModeParam::BendPlus => WarpMode::BendPlus,
             WarpModeParam::Spectrum => WarpMode::Spectrum,
+            WarpModeParam::Fm1 => WarpMode::Fm1,
+            WarpModeParam::Fm2 => WarpMode::Fm2,
+            WarpModeParam::Fm3 => WarpMode::Fm3,
+            WarpModeParam::Fm4 => WarpMode::Fm4,
+            WarpModeParam::Rm1 => WarpMode::Rm1,
+            WarpModeParam::Rm2 => WarpMode::Rm2,
+            WarpModeParam::Rm3 => WarpMode::Rm3,
+            WarpModeParam::Rm4 => WarpMode::Rm4,
         }
     }
-}
-
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModSourceParam {
-    #[name = "Off"]
-    Off,
-    #[name = "Osc 1"]
-    Osc1,
-    #[name = "Osc 2"]
-    Osc2,
-    #[name = "Osc 3"]
-    Osc3,
-    #[name = "Osc 4"]
-    Osc4,
-}
-
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModTypeParam {
-    #[name = "FM"]
-    Pm,
-    #[name = "RM"]
-    Rm,
 }
 
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -642,22 +627,16 @@ pub struct OscPluginParams {
     pub retrig: BoolParam,
 
     #[id = "warp_mode"]
-    pub warp_mode: EnumParam<WarpModeParam>,
+    pub warp1_mode: EnumParam<WarpModeParam>,
 
     #[id = "warp_amt"]
-    pub warp_amount: FloatParam,
+    pub warp1_amount: FloatParam,
 
-    #[id = "mod_src"]
-    pub mod_source: EnumParam<ModSourceParam>,
-
-    #[id = "mod_type"]
-    pub mod_type: EnumParam<ModTypeParam>,
+    #[id = "warp2_mode"]
+    pub warp2_mode: EnumParam<WarpModeParam>,
 
     #[id = "mod_depth"]
-    pub mod_depth: FloatParam,
-
-    #[id = "mod_order"]
-    pub mod_order: EnumParam<ModOrderParam>,
+    pub warp2_amount: FloatParam,
 
     #[id = "unison"]
     pub unison: IntParam,
@@ -779,26 +758,24 @@ impl OscPluginParams {
             .with_unit("°")
             .with_value_to_string(formatters::v2s_f32_rounded(0)),
             retrig: BoolParam::new("Retrig", true),
-            warp_mode: EnumParam::new("Warp Mode", WarpModeParam::None),
-            warp_amount: FloatParam::new(
-                "Warp Amt",
+            warp1_mode: EnumParam::new("Warp 1 Mode", WarpModeParam::None),
+            warp1_amount: FloatParam::new(
+                "Warp 1",
                 0.0,
                 FloatRange::Linear { min: 0.0, max: 1.0 },
             )
             .with_unit(" %")
             .with_value_to_string(formatters::v2s_f32_percentage(0))
             .with_string_to_value(formatters::s2v_f32_percentage()),
-            mod_source: EnumParam::new("Mod Src", ModSourceParam::Off),
-            mod_type: EnumParam::new("Mod Type", ModTypeParam::Pm),
-            mod_depth: FloatParam::new(
-                "Mod Depth",
+            warp2_mode: EnumParam::new("Warp 2 Mode", WarpModeParam::None),
+            warp2_amount: FloatParam::new(
+                "Warp 2",
                 0.0,
                 FloatRange::Linear { min: 0.0, max: 1.0 },
             )
             .with_unit(" %")
             .with_value_to_string(formatters::v2s_f32_percentage(0))
             .with_string_to_value(formatters::s2v_f32_percentage()),
-            mod_order: EnumParam::new("Mod Order", ModOrderParam::PmThenWarp),
             unison: IntParam::new("Unison", 1, IntRange::Linear { min: 1, max: 8 }),
             detune: FloatParam::new("Detune", 0.2, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_unit(" %")
@@ -837,26 +814,10 @@ impl OscPluginParams {
             hz_offset: self.hz_offset.value(),
             phase_offset: (self.phase.value() / 360.0).rem_euclid(1.0).fract(),
             retrig: self.retrig.value(),
-            warp_mode: match self.warp_mode.value() {
-                WarpModeParam::None => WarpMode::None,
-                WarpModeParam::BendMinus => WarpMode::BendMinus,
-                WarpModeParam::BendPlus => WarpMode::BendPlus,
-                WarpModeParam::Spectrum => WarpMode::Spectrum,
-            },
-            warp_amount: self.warp_amount.value(),
-            mod_source: match self.mod_source.value() {
-                ModSourceParam::Off => ModSource::Off,
-                ModSourceParam::Osc1 => ModSource::Osc1,
-                ModSourceParam::Osc2 => ModSource::Osc2,
-                ModSourceParam::Osc3 => ModSource::Osc3,
-                ModSourceParam::Osc4 => ModSource::Osc4,
-            },
-            mod_type: match self.mod_type.value() {
-                ModTypeParam::Pm => ModType::Pm,
-                ModTypeParam::Rm => ModType::Rm,
-            },
-            mod_depth: self.mod_depth.value(),
-            mod_order: self.mod_order.value().into(),
+            warp1_mode: self.warp1_mode.value().into(),
+            warp1_amount: self.warp1_amount.value(),
+            warp2_mode: self.warp2_mode.value().into(),
+            warp2_amount: self.warp2_amount.value(),
             unison: self.unison.value().clamp(1, 8) as usize,
             detune: self.detune.value(),
             spread: self.spread.value(),
