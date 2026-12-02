@@ -14,26 +14,19 @@ pub fn xorshift32_next(state: &mut u32) -> f32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModOrder {
-    PmThenWarp = 0,
-    WarpThenPm = 1,
-}
-
-impl ModOrder {
-    pub fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::WarpThenPm,
-            _ => Self::PmThenWarp,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarpMode {
     None = 0,
     BendMinus = 1,
     BendPlus = 2,
     Spectrum = 3,
+    Fm1 = 4,
+    Fm2 = 5,
+    Fm3 = 6,
+    Fm4 = 7,
+    Rm1 = 8,
+    Rm2 = 9,
+    Rm3 = 10,
+    Rm4 = 11,
 }
 
 impl WarpMode {
@@ -42,55 +35,37 @@ impl WarpMode {
             1 => Self::BendMinus,
             2 => Self::BendPlus,
             3 => Self::Spectrum,
+            4 => Self::Fm1,
+            5 => Self::Fm2,
+            6 => Self::Fm3,
+            7 => Self::Fm4,
+            8 => Self::Rm1,
+            9 => Self::Rm2,
+            10 => Self::Rm3,
+            11 => Self::Rm4,
             _ => Self::None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModSource {
-    Off = 0,
-    Osc1 = 1,
-    Osc2 = 2,
-    Osc3 = 3,
-    Osc4 = 4,
-}
-
-impl ModSource {
-    pub fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::Osc1,
-            2 => Self::Osc2,
-            3 => Self::Osc3,
-            4 => Self::Osc4,
-            _ => Self::Off,
         }
     }
 
     #[inline]
-    pub const fn osc_index(self) -> Option<usize> {
+    pub const fn mod_source_osc_index(self) -> Option<usize> {
         match self {
-            Self::Off => None,
-            Self::Osc1 => Some(0),
-            Self::Osc2 => Some(1),
-            Self::Osc3 => Some(2),
-            Self::Osc4 => Some(3),
+            Self::Fm1 | Self::Rm1 => Some(0),
+            Self::Fm2 | Self::Rm2 => Some(1),
+            Self::Fm3 | Self::Rm3 => Some(2),
+            Self::Fm4 | Self::Rm4 => Some(3),
+            Self::None | Self::BendMinus | Self::BendPlus | Self::Spectrum => None,
         }
     }
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModType {
-    Pm = 0,
-    Rm = 1,
-}
+    #[inline]
+    pub const fn is_fm(self) -> bool {
+        matches!(self, Self::Fm1 | Self::Fm2 | Self::Fm3 | Self::Fm4)
+    }
 
-impl ModType {
-    pub fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::Rm,
-            _ => Self::Pm,
-        }
+    #[inline]
+    pub const fn is_rm(self) -> bool {
+        matches!(self, Self::Rm1 | Self::Rm2 | Self::Rm3 | Self::Rm4)
     }
 }
 
@@ -133,12 +108,10 @@ pub struct OscParams {
     /// Normalized phase offset `[0.0, 1.0)` corresponding to `0°..360°`.
     pub phase_offset: f32,
     pub retrig: bool,
-    pub warp_mode: WarpMode,
-    pub warp_amount: f32,
-    pub mod_source: ModSource,
-    pub mod_type: ModType,
-    pub mod_depth: f32,
-    pub mod_order: ModOrder,
+    pub warp1_mode: WarpMode,
+    pub warp1_amount: f32,
+    pub warp2_mode: WarpMode,
+    pub warp2_amount: f32,
     pub unison: usize,
     pub detune: f32,
     pub spread: f32,
@@ -158,12 +131,10 @@ impl Default for OscParams {
             hz_offset: 0.0,
             phase_offset: 0.0,
             retrig: true,
-            warp_mode: WarpMode::None,
-            warp_amount: 0.0,
-            mod_source: ModSource::Off,
-            mod_type: ModType::Pm,
-            mod_depth: 0.0,
-            mod_order: ModOrder::PmThenWarp,
+            warp1_mode: WarpMode::None,
+            warp1_amount: 0.0,
+            warp2_mode: WarpMode::None,
+            warp2_amount: 0.0,
             unison: 1,
             detune: 0.2,
             spread: 0.5,
@@ -178,8 +149,8 @@ impl Default for OscParams {
 #[derive(Debug, Clone)]
 pub struct OscillatorState {
     pub phases: [f32; MAX_UNISON],
-    /// 1-pole low-pass dampener state for backward/self cross-modulation feedback.
-    pub fb_lp_state: f32,
+    /// 1-pole low-pass dampener state per warp slot for backward/self cross-modulation feedback.
+    pub fb_lp_state: [f32; 2],
     /// Simple 1-pole DC blocker state for feedback stability.
     pub fb_dc_x1: f32,
     pub fb_dc_y1: f32,
@@ -195,7 +166,7 @@ impl OscillatorState {
     pub fn new() -> Self {
         Self {
             phases: [0.0; MAX_UNISON],
-            fb_lp_state: 0.0,
+            fb_lp_state: [0.0; 2],
             fb_dc_x1: 0.0,
             fb_dc_y1: 0.0,
         }
@@ -203,7 +174,7 @@ impl OscillatorState {
 
     pub fn reset(&mut self) {
         self.phases = [0.0; MAX_UNISON];
-        self.fb_lp_state = 0.0;
+        self.fb_lp_state = [0.0; 2];
         self.fb_dc_x1 = 0.0;
         self.fb_dc_y1 = 0.0;
     }
@@ -215,7 +186,7 @@ impl OscillatorState {
     ///   `xorshift32` in `[0.0, 1.0)` so chords/unison voices have natural phase randomization.
     pub fn on_note_on(&mut self, retrig: bool, rng_state: &mut u32) {
         if retrig {
-            self.fb_lp_state = 0.0;
+            self.fb_lp_state = [0.0; 2];
             self.fb_dc_x1 = 0.0;
             self.fb_dc_y1 = 0.0;
             self.phases[0] = 0.0;
@@ -246,8 +217,8 @@ impl OscillatorState {
         base_note_hz: f32,
         sample_rate: f32,
         engine_mode: EngineMode,
-        mod_signal: f32,
-        is_feedback_mod: bool,
+        mod_signals: [f32; 2],
+        is_feedback_mod: [bool; 2],
     ) -> (f32, f32, f32) {
         let _ = osc_idx;
         let sr = sample_rate.max(1000.0);
@@ -262,29 +233,41 @@ impl OscillatorState {
         };
         let base_inc = (osc_hz / sr).clamp(0.0, 0.49);
 
-        // Condition modulation signal (apply 1-pole feedback filter for B >= A)
-        let conditioned_mod = if params.mod_source == ModSource::Off {
-            self.fb_lp_state = 0.0;
+        // Condition modulation signals per warp slot (apply 1-pole feedback filter for B >= A)
+        let slot_modes = [params.warp1_mode, params.warp2_mode];
+        if slot_modes[0].mod_source_osc_index().is_none()
+            && slot_modes[1].mod_source_osc_index().is_none()
+        {
             self.fb_dc_x1 = 0.0;
             self.fb_dc_y1 = 0.0;
-            0.0
-        } else if is_feedback_mod {
-            // 1-pole feedback filter on prev_osc_out[B] when B >= A
-            self.fb_lp_state += 0.5 * (mod_signal - self.fb_lp_state);
-            if !self.fb_lp_state.is_finite() {
-                self.fb_lp_state = 0.0;
+        }
+        let mut conditioned_mods = [0.0_f32; 2];
+        for s in 0..2 {
+            if slot_modes[s].mod_source_osc_index().is_none() {
+                self.fb_lp_state[s] = 0.0;
+            } else if is_feedback_mod[s] {
+                self.fb_lp_state[s] += 0.5 * (mod_signals[s] - self.fb_lp_state[s]);
+                if !self.fb_lp_state[s].is_finite() {
+                    self.fb_lp_state[s] = 0.0;
+                }
+                conditioned_mods[s] = self.fb_lp_state[s].clamp(-2.0, 2.0);
+            } else {
+                self.fb_lp_state[s] = 0.0;
+                conditioned_mods[s] = mod_signals[s];
             }
-            self.fb_lp_state.clamp(-2.0, 2.0)
-        } else {
-            mod_signal
-        };
+        }
 
         let phase_offset = params.phase_offset.rem_euclid(1.0).fract();
 
-        let pm_offset = match (params.mod_source, params.mod_type) {
-            (ModSource::Off, _) => 0.0,
-            (_, ModType::Pm) => conditioned_mod * params.mod_depth,
-            (_, ModType::Rm) => 0.0,
+        let fm1_offset = if params.warp1_mode.is_fm() {
+            conditioned_mods[0] * params.warp1_amount
+        } else {
+            0.0
+        };
+        let fm2_offset = if params.warp2_mode.is_fm() {
+            conditioned_mods[1] * params.warp2_amount
+        } else {
+            0.0
         };
 
         let unison_count = params.unison.clamp(1, MAX_UNISON);
@@ -312,15 +295,17 @@ impl OscillatorState {
             let inc = (base_inc * detune_ratio).clamp(0.0, 0.49);
             let p_raw = (*phase + phase_offset).rem_euclid(1.0);
 
-            let sample = sample_with_warp_and_pm(
+            let sample = sample_with_dual_warp(
                 wavetable,
                 params.wt_pos,
                 p_raw,
                 inc,
-                params.warp_mode,
-                params.warp_amount,
-                pm_offset,
-                params.mod_order,
+                params.warp1_mode,
+                params.warp1_amount,
+                fm1_offset,
+                params.warp2_mode,
+                params.warp2_amount,
+                fm2_offset,
                 engine_mode,
             );
 
@@ -345,13 +330,21 @@ impl OscillatorState {
         let mut stereo_l = left_sum * uni_norm;
         let mut stereo_r = right_sum * uni_norm;
 
-        // Ring Modulation (applied to both raw tap and stereo output)
-        if params.mod_source != ModSource::Off && params.mod_type == ModType::Rm {
-            let depth = params.mod_depth.clamp(0.0, 1.0);
-            let rm_gain = (1.0 - depth) + depth * conditioned_mod;
-            raw_mono *= rm_gain;
-            stereo_l *= rm_gain;
-            stereo_r *= rm_gain;
+        // Ring Modulation (applied in WARP1 -> WARP2 order to both raw tap and stereo output)
+        for (s, (mode, amt)) in [
+            (params.warp1_mode, params.warp1_amount),
+            (params.warp2_mode, params.warp2_amount),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if mode.is_rm() {
+                let depth = amt.clamp(0.0, 1.0);
+                let rm_gain = (1.0 - depth) + depth * conditioned_mods[s];
+                raw_mono *= rm_gain;
+                stereo_l *= rm_gain;
+                stereo_r *= rm_gain;
+            }
         }
 
         // Apply oscillator Pan and Level to stereo output only (raw_mono remains pre-fader!)
@@ -398,43 +391,30 @@ pub fn warp_phase_bend(phase: f32, warp_mode: WarpMode, warp_amount: f32) -> f32
     (0.5 + 0.5 * u_w).clamp(0.0, 1.0)
 }
 
-/// Applies Phase Warp (`None`, `Bend-`, `Bend+`, `Spectrum`) and PM
-/// in either `PM -> Warp` or `Warp -> PM` order.
 #[inline]
-#[allow(clippy::too_many_arguments)]
-pub fn sample_with_warp_and_pm(
-    wavetable: &Wavetable,
-    wt_pos: f32,
-    phase: f32,
-    phase_inc: f32,
-    warp_mode: WarpMode,
-    warp_amount: f32,
-    pm_offset: f32,
-    mod_order: ModOrder,
-    engine_mode: EngineMode,
-) -> f32 {
-    let amt = warp_amount.clamp(0.0, 1.0);
-    if amt <= 1e-5 || warp_mode == WarpMode::None {
-        let p = (phase + pm_offset).rem_euclid(1.0);
-        return sample_wavetable_mode(wavetable, wt_pos, p, phase_inc, engine_mode);
+fn apply_warp_stage(
+    branches: &mut [(f32, f32, f32); 4],
+    len: &mut usize,
+    mode: WarpMode,
+    amount: f32,
+    fm_offset: f32,
+) {
+    let amt = amount.clamp(0.0, 1.0);
+    if amt <= 1e-5 || mode == WarpMode::None || mode.is_rm() {
+        return;
     }
-
-    match (mod_order, warp_mode) {
-        (_, WarpMode::None) => {
-            let p = (phase + pm_offset).rem_euclid(1.0);
-            sample_wavetable_mode(wavetable, wt_pos, p, phase_inc, engine_mode)
+    match mode {
+        WarpMode::BendMinus | WarpMode::BendPlus => {
+            for b in &mut branches[..*len] {
+                b.0 = warp_phase_bend(b.0, mode, amt);
+            }
         }
-        (ModOrder::PmThenWarp, WarpMode::BendMinus | WarpMode::BendPlus) => {
-            let p_pm = (phase + pm_offset).rem_euclid(1.0);
-            let warped = warp_phase_bend(p_pm, warp_mode, amt);
-            sample_wavetable_mode(wavetable, wt_pos, warped, phase_inc, engine_mode)
+        WarpMode::Fm1 | WarpMode::Fm2 | WarpMode::Fm3 | WarpMode::Fm4 => {
+            for b in &mut branches[..*len] {
+                b.0 = (b.0 + fm_offset).rem_euclid(1.0);
+            }
         }
-        (ModOrder::WarpThenPm, WarpMode::BendMinus | WarpMode::BendPlus) => {
-            let warped = warp_phase_bend(phase, warp_mode, amt);
-            let p_pm = (warped + pm_offset).rem_euclid(1.0);
-            sample_wavetable_mode(wavetable, wt_pos, p_pm, phase_inc, engine_mode)
-        }
-        (_, WarpMode::Spectrum) => {
+        WarpMode::Spectrum => {
             // Harmonic multiplication warp preserving fundamental pitch:
             // Crossfade between adjacent integer cycle multipliers n0 and n1
             // so phase=0/1 wraps stay 100% click-free.
@@ -442,24 +422,57 @@ pub fn sample_with_warp_and_pm(
             let n0 = k.floor();
             let n1 = n0 + 1.0;
             let frac = k - n0;
-            let (p0, p1) = match mod_order {
-                ModOrder::PmThenWarp => {
-                    let p_pm = (phase + pm_offset).rem_euclid(1.0);
-                    ((p_pm * n0).fract(), (p_pm * n1).fract())
+            let mut next = [(0.0_f32, 1.0_f32, 0.0_f32); 4];
+            let mut next_len = 0usize;
+            for &(p, inc_mult, w) in &branches[..*len] {
+                if frac <= 1e-5 {
+                    next[next_len] = ((p * n0).fract(), inc_mult * n0, w);
+                    next_len += 1;
+                } else {
+                    next[next_len] = ((p * n0).fract(), inc_mult * n0, w * (1.0 - frac));
+                    next_len += 1;
+                    next[next_len] = ((p * n1).fract(), inc_mult * n1, w * frac);
+                    next_len += 1;
                 }
-                ModOrder::WarpThenPm => (
-                    (phase * n0 + pm_offset).rem_euclid(1.0),
-                    (phase * n1 + pm_offset).rem_euclid(1.0),
-                ),
-            };
-            let s0 = sample_wavetable_mode(wavetable, wt_pos, p0, phase_inc * n0, engine_mode);
-            if frac <= 1e-5 {
-                s0
-            } else {
-                let s1 =
-                    sample_wavetable_mode(wavetable, wt_pos, p1, phase_inc * n1, engine_mode);
-                s0 + (s1 - s0) * frac
             }
+            *branches = next;
+            *len = next_len;
         }
+        WarpMode::None
+        | WarpMode::Rm1
+        | WarpMode::Rm2
+        | WarpMode::Rm3
+        | WarpMode::Rm4 => {}
     }
+}
+
+/// Applies serial dual-stage phase warp (`WARP1 -> WARP2`) across phase-domain modes
+/// (`Bend-`, `Bend+`, `Spectrum`, `FM 1..4`) and samples the wavetable.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn sample_with_dual_warp(
+    wavetable: &Wavetable,
+    wt_pos: f32,
+    phase: f32,
+    phase_inc: f32,
+    warp1_mode: WarpMode,
+    warp1_amount: f32,
+    fm1_offset: f32,
+    warp2_mode: WarpMode,
+    warp2_amount: f32,
+    fm2_offset: f32,
+    engine_mode: EngineMode,
+) -> f32 {
+    let mut branches = [(0.0_f32, 1.0_f32, 0.0_f32); 4];
+    branches[0] = (phase, 1.0, 1.0);
+    let mut len = 1usize;
+
+    apply_warp_stage(&mut branches, &mut len, warp1_mode, warp1_amount, fm1_offset);
+    apply_warp_stage(&mut branches, &mut len, warp2_mode, warp2_amount, fm2_offset);
+
+    let mut sum = 0.0_f32;
+    for &(p, inc_mult, w) in &branches[..len] {
+        sum += sample_wavetable_mode(wavetable, wt_pos, p, phase_inc * inc_mult, engine_mode) * w;
+    }
+    sum
 }

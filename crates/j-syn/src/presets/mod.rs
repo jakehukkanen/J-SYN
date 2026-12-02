@@ -21,10 +21,10 @@ use nih_plug::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use self::config::scan_extension;
-use self::migrate::resolve_patch_param_norm;
+use self::migrate::{migrate_mod_matrix_for_patch, resolve_patch_param_norm};
 use crate::{JSynPluginParams, WavetableChoice};
 
-pub const CURRENT_PATCH_VERSION: u32 = 3;
+pub const CURRENT_PATCH_VERSION: u32 = 4;
 pub const MAX_PATCH_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub type ParamIndex = Vec<(String, ParamPtr)>;
@@ -397,7 +397,9 @@ impl JSynPatch {
                 }
             }
         }
-        params.mod_matrix.store_value(self.mod_matrix);
+        params
+            .mod_matrix
+            .store_value(migrate_mod_matrix_for_patch(self));
         params.modseq_steps.store_value(self.modseq_steps);
         let mut order = self.fx_rack_order;
         order.reconcile_with_active_mask(active_masks);
@@ -927,7 +929,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_pm_enum_names_alias_to_fm_labels() {
+    fn legacy_pm_enum_names_migrate_to_dual_warp() {
         let params_obj = Arc::new(JSynPluginParams::default());
         let param_map = params_obj.param_map();
         let ptr_for = |id: &str| {
@@ -939,38 +941,30 @@ mod tests {
         };
 
         let mut legacy = JSynPatch::default();
+        legacy.version = 3;
+        legacy.enum_names.insert("mod_src_1".into(), "Osc 2".into());
         legacy.enum_names.insert("mod_type_1".into(), "PM".into());
+        legacy.enum_names.insert("mod_src_2".into(), "Osc 1".into());
         legacy.enum_names.insert("mod_type_2".into(), "RM".into());
-        legacy
-            .enum_names
-            .insert("mod_order_1".into(), "PM>W".into());
-        legacy
-            .enum_names
-            .insert("mod_order_2".into(), "W>PM".into());
 
-        for (id, expected) in [
-            ("mod_type_1", "FM"),
-            ("mod_type_2", "RM"),
-            ("mod_order_1", "FM>W"),
-            ("mod_order_2", "W>FM"),
-        ] {
+        for (id, expected) in [("warp2_mode_1", "FM 2"), ("warp2_mode_2", "RM 1")] {
             let ptr = ptr_for(id);
             let norm = resolve_patch_param_norm(&legacy, id, ptr);
             assert_eq!(
                 unsafe { ptr.normalized_value_to_string(norm, false) },
                 expected,
-                "legacy PM alias mismatch on {id}"
+                "legacy PM/RM migration mismatch on {id}"
             );
         }
 
-        let captured = JSynPatch::capture("FM Check", &params_obj);
+        let captured = JSynPatch::capture("Dual Warp Check", &params_obj);
         assert_eq!(
-            captured.enum_names.get("mod_type_1").map(String::as_str),
-            Some("FM")
+            captured.enum_names.get("warp_mode_1").map(String::as_str),
+            Some("Off")
         );
         assert_eq!(
-            captured.enum_names.get("mod_order_1").map(String::as_str),
-            Some("FM>W")
+            captured.enum_names.get("warp2_mode_1").map(String::as_str),
+            Some("Off")
         );
     }
 }

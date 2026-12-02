@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use j_syn_dsp::{ModDestination, ModMatrixState};
 use nih_plug::params::internals::ParamPtr;
 
 use super::JSynPatch;
@@ -46,14 +47,8 @@ fn enum_name_alias<'a>(version: u32, id: &str, name: &'a str) -> &'a str {
             "Post-F2" | "F2 |" | "   | F2" | "        | F2" => "| F2",
             _ => name,
         }
-    } else if id.starts_with("mod_type_") && name == "PM" {
-        "FM"
-    } else if id.starts_with("mod_order_") {
-        match name {
-            "PM>W" => "FM>W",
-            "W>PM" => "W>FM",
-            _ => name,
-        }
+    } else if (id.starts_with("warp_mode_") || id.starts_with("warp2_mode_")) && name == "None" {
+        "Off"
     } else {
         name
     }
@@ -171,9 +166,192 @@ fn migrate_plain_enum_index(version: u32, id: &str, plain: f32) -> f32 {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct LegacyOscWarpState {
+    warp1_mode_idx: usize,
+    warp1_amt: f32,
+    warp2_mode_idx: usize,
+    warp2_amt: f32,
+    swapped: bool,
+}
+
+fn parse_osc_suffix(id: &str) -> Option<(&'static str, usize)> {
+    for prefix in ["warp_mode_", "warp_amt_", "warp2_mode_", "mod_depth_"] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            if let Ok(osc_num) = rest.parse::<usize>() {
+                if (1..=4).contains(&osc_num) {
+                    return Some((prefix, osc_num));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn legacy_osc_warp_state(patch: &JSynPatch, osc_num: usize) -> LegacyOscWarpState {
+    let warp_mode_id = format!("warp_mode_{osc_num}");
+    let warp_amt_id = format!("warp_amt_{osc_num}");
+    let mod_src_id = format!("mod_src_{osc_num}");
+    let mod_type_id = format!("mod_type_{osc_num}");
+    let mod_depth_id = format!("mod_depth_{osc_num}");
+    let mod_order_id = format!("mod_order_{osc_num}");
+
+    let legacy_warp_mode_idx = if let Some(name) = patch.enum_names.get(&warp_mode_id) {
+        match name.as_str() {
+            "B-" => 1,
+            "B+" => 2,
+            "SP" => 3,
+            _ => 0,
+        }
+    } else if let Some(&plain) = patch.plain_params.get(&warp_mode_id) {
+        if plain.is_finite() {
+            (plain.round().max(0.0) as usize).min(3)
+        } else {
+            0
+        }
+    } else if let Some(&norm) = patch.params.get(&warp_mode_id) {
+        if norm.is_finite() {
+            (norm.clamp(0.0, 1.0) * 3.0).round() as usize
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    let legacy_warp_amt = patch
+        .plain_params
+        .get(&warp_amt_id)
+        .or_else(|| patch.params.get(&warp_amt_id))
+        .copied()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+        .clamp(0.0, 1.0);
+
+    let legacy_mod_src_idx = if let Some(name) = patch.enum_names.get(&mod_src_id) {
+        match name.as_str() {
+            "Osc 1" => 1,
+            "Osc 2" => 2,
+            "Osc 3" => 3,
+            "Osc 4" => 4,
+            _ => 0,
+        }
+    } else if let Some(&plain) = patch.plain_params.get(&mod_src_id) {
+        if plain.is_finite() {
+            (plain.round().max(0.0) as usize).min(4)
+        } else {
+            0
+        }
+    } else if let Some(&norm) = patch.params.get(&mod_src_id) {
+        if norm.is_finite() {
+            (norm.clamp(0.0, 1.0) * 4.0).round() as usize
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    let legacy_mod_is_rm = if let Some(name) = patch.enum_names.get(&mod_type_id) {
+        name == "RM"
+    } else if let Some(&plain) = patch.plain_params.get(&mod_type_id) {
+        plain.is_finite() && plain.round() >= 1.0
+    } else if let Some(&norm) = patch.params.get(&mod_type_id) {
+        norm.is_finite() && norm >= 0.5
+    } else {
+        false
+    };
+
+    let legacy_mod_mode_idx = if legacy_mod_src_idx == 0 {
+        0
+    } else if legacy_mod_is_rm {
+        7 + legacy_mod_src_idx
+    } else {
+        3 + legacy_mod_src_idx
+    };
+
+    let legacy_mod_depth = patch
+        .plain_params
+        .get(&mod_depth_id)
+        .or_else(|| patch.params.get(&mod_depth_id))
+        .copied()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+        .clamp(0.0, 1.0);
+
+    let legacy_is_pm_then_warp = if let Some(name) = patch.enum_names.get(&mod_order_id) {
+        !matches!(name.as_str(), "W>PM" | "W>FM")
+    } else if let Some(&plain) = patch.plain_params.get(&mod_order_id) {
+        !plain.is_finite() || plain.round() < 0.5
+    } else if let Some(&norm) = patch.params.get(&mod_order_id) {
+        !norm.is_finite() || norm < 0.5
+    } else {
+        true
+    };
+
+    let swapped =
+        legacy_is_pm_then_warp && legacy_warp_mode_idx != 0 && legacy_mod_mode_idx != 0;
+    if swapped {
+        LegacyOscWarpState {
+            warp1_mode_idx: legacy_mod_mode_idx,
+            warp1_amt: legacy_mod_depth,
+            warp2_mode_idx: legacy_warp_mode_idx,
+            warp2_amt: legacy_warp_amt,
+            swapped: true,
+        }
+    } else {
+        LegacyOscWarpState {
+            warp1_mode_idx: legacy_warp_mode_idx,
+            warp1_amt: legacy_warp_amt,
+            warp2_mode_idx: legacy_mod_mode_idx,
+            warp2_amt: legacy_mod_depth,
+            swapped: false,
+        }
+    }
+}
+
+pub(super) fn migrate_mod_matrix_for_patch(patch: &JSynPatch) -> ModMatrixState {
+    if patch.version >= 4 {
+        return patch.mod_matrix;
+    }
+    let mut mm = patch.mod_matrix;
+    for osc_idx in 0..4 {
+        if legacy_osc_warp_state(patch, osc_idx + 1).swapped {
+            let w1 = ModDestination::osc_warp(osc_idx);
+            let w2 = ModDestination::osc_mod_depth(osc_idx);
+            for slot in &mut mm.slots {
+                if slot.destination == w1 {
+                    slot.destination = w2;
+                } else if slot.destination == w2 {
+                    slot.destination = w1;
+                }
+            }
+        }
+    }
+    mm
+}
+
 pub(super) fn resolve_patch_param_norm(patch: &JSynPatch, id: &str, ptr: ParamPtr) -> f32 {
     // SAFETY: Caller passes valid `ParamPtr` from a live `JSynPluginParams`.
     unsafe {
+        if patch.version < 4 {
+            if let Some((prefix, osc_num)) = parse_osc_suffix(id) {
+                let st = legacy_osc_warp_state(patch, osc_num);
+                return match prefix {
+                    "warp_mode_" => clamp_finite_norm(
+                        ptr.preview_normalized(st.warp1_mode_idx as f32),
+                        ptr,
+                    ),
+                    "warp_amt_" => st.warp1_amt,
+                    "warp2_mode_" => clamp_finite_norm(
+                        ptr.preview_normalized(st.warp2_mode_idx as f32),
+                        ptr,
+                    ),
+                    "mod_depth_" => st.warp2_amt,
+                    _ => ptr.default_normalized_value(),
+                };
+            }
+        }
         match ptr {
             ParamPtr::EnumParam(_) => {
                 let steps = ptr.step_count().unwrap_or(0);

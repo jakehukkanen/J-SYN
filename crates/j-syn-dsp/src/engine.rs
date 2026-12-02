@@ -136,8 +136,8 @@ pub struct SynthEngine {
     control_tick_counter: u32,
     control_tick_period: u32,
     smoothed_wt_pos: [f32; 4],
-    smoothed_mod_depth: [f32; 4],
-    smoothed_warp_amount: [f32; 4],
+    smoothed_warp1_amount: [f32; 4],
+    smoothed_warp2_amount: [f32; 4],
     smoothed_filter_cutoff: [f32; 2],
     smoothed_filter_res: [f32; 2],
     smoothed_filter_drive: [f32; 2],
@@ -185,8 +185,8 @@ impl SynthEngine {
             control_tick_counter: 0,
             control_tick_period: (sr / 1500.0).round().max(1.0) as u32,
             smoothed_wt_pos: [0.0; 4],
-            smoothed_mod_depth: [0.0; 4],
-            smoothed_warp_amount: [0.0; 4],
+            smoothed_warp1_amount: [0.0; 4],
+            smoothed_warp2_amount: [0.0; 4],
             smoothed_filter_cutoff: [20_000.0, 2_000.0],
             smoothed_filter_res: [0.0; 2],
             smoothed_filter_drive: [0.0; 2],
@@ -419,8 +419,8 @@ impl SynthEngine {
             self.smoothed_master_gain = params.master_gain;
             for i in 0..4 {
                 self.smoothed_wt_pos[i] = params.oscs[i].wt_pos;
-                self.smoothed_mod_depth[i] = params.oscs[i].mod_depth;
-                self.smoothed_warp_amount[i] = params.oscs[i].warp_amount;
+                self.smoothed_warp1_amount[i] = params.oscs[i].warp1_amount;
+                self.smoothed_warp2_amount[i] = params.oscs[i].warp2_amount;
             }
             for i in 0..2 {
                 self.smoothed_filter_cutoff[i] = params.filters[i].cutoff_hz;
@@ -675,10 +675,10 @@ impl SynthEngine {
             for i in 0..4 {
                 self.smoothed_wt_pos[i] +=
                     (params.oscs[i].wt_pos - self.smoothed_wt_pos[i]) * CR_COEFF;
-                self.smoothed_mod_depth[i] +=
-                    (params.oscs[i].mod_depth - self.smoothed_mod_depth[i]) * CR_COEFF;
-                self.smoothed_warp_amount[i] +=
-                    (params.oscs[i].warp_amount - self.smoothed_warp_amount[i]) * CR_COEFF;
+                self.smoothed_warp1_amount[i] +=
+                    (params.oscs[i].warp1_amount - self.smoothed_warp1_amount[i]) * CR_COEFF;
+                self.smoothed_warp2_amount[i] +=
+                    (params.oscs[i].warp2_amount - self.smoothed_warp2_amount[i]) * CR_COEFF;
             }
             for i in 0..2 {
                 let log_cur = self.smoothed_filter_cutoff[i].max(20.0).ln();
@@ -790,8 +790,8 @@ impl SynthEngine {
         if any_voices || any_tail {
             let cr_overrides = VoiceControlOverrides {
                 osc_wt_pos: self.smoothed_wt_pos,
-                osc_mod_depth: self.smoothed_mod_depth,
-                osc_warp_amount: self.smoothed_warp_amount,
+                osc_warp1_amount: self.smoothed_warp1_amount,
+                osc_warp2_amount: self.smoothed_warp2_amount,
                 filter_cutoff_hz: self.smoothed_filter_cutoff,
                 filter_res: self.smoothed_filter_res,
                 filter_drive: self.smoothed_filter_drive,

@@ -4,24 +4,20 @@ use std::sync::Arc;
 
 use j_syn_dsp::mod_matrix::ModDestination;
 use j_syn_dsp::WavetableBank;
-use nih_plug::prelude::{FloatParam, GuiContext, ParamSetter};
+use nih_plug::prelude::{FloatParam, GuiContext};
 use nih_plug_vizia::vizia::prelude::*;
 
 use super::controls::{
-    bold_label, build_dropdown_trigger_labels, build_enum_dropdown, build_flex_knob_cell_mod_dim,
-    build_inline_pill_cell, build_inline_pill_cell_mod, build_pitch_tuning_group,
-    build_ratio_tuning_row, build_wavetable_dropdown, step_wavetable, ArrowButton, ArrowDir,
-    ScrollDropdown,
+    build_enum_dropdown, build_flex_knob_cell_mod_dim, build_inline_pill_cell,
+    build_inline_pill_cell_mod, build_pitch_tuning_group, build_ratio_tuning_row,
+    build_wavetable_dropdown, step_wavetable, ArrowButton, ArrowDir,
 };
 use super::mod_bar::ModUiState;
 use super::scope::WavetableScope;
 use super::tokens;
 use super::widgets::LedToggleSwitch;
 use super::UiData;
-use crate::{
-    JSynPluginParams, ModOrderParam, ModSourceParam, ModTypeParam, OscPluginParams, PitchModeParam,
-    WarpModeParam,
-};
+use crate::{JSynPluginParams, OscPluginParams, PitchModeParam, WarpModeParam};
 
 fn osc0_enabled(p: &JSynPluginParams) -> bool {
     p.oscs[0].enabled.value()
@@ -55,21 +51,18 @@ pub(super) fn build_osc_panel(
     mod_ui: Arc<ModUiState>,
 ) {
     const WARP_ITEMS: &[(&str, WarpModeParam)] = &[
-        ("None", WarpModeParam::None),
+        ("Off", WarpModeParam::None),
         ("B-", WarpModeParam::BendMinus),
         ("B+", WarpModeParam::BendPlus),
         ("SP", WarpModeParam::Spectrum),
-    ];
-    const UNIFIED_MOD_ITEMS: &[(&str, ModSourceParam, ModTypeParam)] = &[
-        ("Off", ModSourceParam::Off, ModTypeParam::Pm),
-        ("FM 1", ModSourceParam::Osc1, ModTypeParam::Pm),
-        ("FM 2", ModSourceParam::Osc2, ModTypeParam::Pm),
-        ("FM 3", ModSourceParam::Osc3, ModTypeParam::Pm),
-        ("FM 4", ModSourceParam::Osc4, ModTypeParam::Pm),
-        ("RM 1", ModSourceParam::Osc1, ModTypeParam::Rm),
-        ("RM 2", ModSourceParam::Osc2, ModTypeParam::Rm),
-        ("RM 3", ModSourceParam::Osc3, ModTypeParam::Rm),
-        ("RM 4", ModSourceParam::Osc4, ModTypeParam::Rm),
+        ("FM 1", WarpModeParam::Fm1),
+        ("FM 2", WarpModeParam::Fm2),
+        ("FM 3", WarpModeParam::Fm3),
+        ("FM 4", WarpModeParam::Fm4),
+        ("RM 1", WarpModeParam::Rm1),
+        ("RM 2", WarpModeParam::Rm2),
+        ("RM 3", WarpModeParam::Rm3),
+        ("RM 4", WarpModeParam::Rm4),
     ];
 
     let osc_label = match osc_idx {
@@ -208,7 +201,7 @@ pub(super) fn build_osc_panel(
         .width(Stretch(1.0))
         .height(Pixels(tokens::PILL_H));
 
-        // Row 3: [WavetableScope] | [WT POS | WARP+dd | < > | MOD+dd | LEVEL]
+        // Row 3: [WavetableScope] | [WT POS | WARP1+dd | WARP2+dd | LEVEL]
         HStack::new(cx, move |cx| {
             WavetableScope::new(cx, osc_idx, bank, params.clone(), mod_ui.clone())
                 .width(Pixels(tokens::OSC_SCOPE_W))
@@ -243,7 +236,7 @@ pub(super) fn build_osc_panel(
                     .height(Auto);
                 };
 
-                // Row 1: WT POS | WARP | spacer(16) | MOD | LEVEL
+                // Row 1: WT POS | WARP1 | WARP2 | LEVEL
                 let p_r1 = p_right.clone();
                 let u_r1 = ui_right.clone();
                 HStack::new(cx, move |cx| {
@@ -257,19 +250,16 @@ pub(super) fn build_osc_panel(
                     );
                     add_knob(
                         cx,
-                        |o| &o.warp_amount,
-                        "WARP",
+                        |o| &o.warp1_amount,
+                        "WARP1",
                         ModDestination::osc_warp(osc_idx),
                         p_r1.clone(),
                         u_r1.clone(),
                     );
-                    Element::new(cx)
-                        .width(Pixels(tokens::STEP_BTN_W))
-                        .height(Stretch(1.0));
                     add_knob(
                         cx,
-                        |o| &o.mod_depth,
-                        "MOD",
+                        |o| &o.warp2_amount,
+                        "WARP2",
                         ModDestination::osc_mod_depth(osc_idx),
                         p_r1.clone(),
                         u_r1.clone(),
@@ -287,7 +277,7 @@ pub(super) fn build_osc_panel(
                 .width(Stretch(1.0))
                 .height(Auto);
 
-                // Row 2: [spacer] | WARP dropdown | < / > order button | MOD dropdown | [spacer]
+                // Row 2: [spacer] | WARP1 dropdown | WARP2 dropdown | [spacer]
                 HStack::new(cx, move |cx| {
                     Element::new(cx)
                         .width(Stretch(1.0))
@@ -297,125 +287,18 @@ pub(super) fn build_osc_panel(
                         cx,
                         p_right.clone(),
                         gui_right.clone(),
-                        move |p| &get_osc(p, osc_idx).warp_mode,
+                        move |p| &get_osc(p, osc_idx).warp1_mode,
                         WARP_ITEMS,
                     )
                     .width(Stretch(1.0))
                     .height(Pixels(tokens::PILL_H));
 
-                    let p_ord = p_right.clone();
-                    let g_ord = gui_right.clone();
-                    let p_ord_lbl = p_right.clone();
-                    ArrowButton::reactive(
+                    build_enum_dropdown(
                         cx,
-                        move |_| {
-                            let cur = p_ord.oscs[osc_idx].mod_order.value();
-                            let next = match cur {
-                                ModOrderParam::WarpThenPm => ModOrderParam::PmThenWarp,
-                                ModOrderParam::PmThenWarp => ModOrderParam::WarpThenPm,
-                            };
-                            let setter = ParamSetter::new(g_ord.as_ref());
-                            let param = &p_ord.oscs[osc_idx].mod_order;
-                            setter.begin_set_parameter(param);
-                            setter.set_parameter(param, next);
-                            setter.end_set_parameter(param);
-                        },
-                        UiData::params,
-                        move |_| match p_ord_lbl.oscs[osc_idx].mod_order.value() {
-                            ModOrderParam::WarpThenPm => ArrowDir::Right,
-                            ModOrderParam::PmThenWarp => ArrowDir::Left,
-                        },
-                    )
-                    .class("wt-step-btn")
-                    .class("wt-step-label")
-                    .width(Pixels(tokens::STEP_BTN_W))
-                    .height(Pixels(tokens::PILL_H));
-
-                    let p_mod_scroll = p_right.clone();
-                    let g_mod_scroll = gui_right.clone();
-                    let p_mod_trig = p_right.clone();
-                    let p_mod_pop = p_right.clone();
-                    let g_mod_pop = gui_right;
-                    ScrollDropdown::new(
-                        cx,
-                        move |_cx, delta| {
-                            let cur_src = p_mod_scroll.oscs[osc_idx].mod_source.value();
-                            let cur_ty = p_mod_scroll.oscs[osc_idx].mod_type.value();
-                            let pos = UNIFIED_MOD_ITEMS
-                                .iter()
-                                .position(|&(_, s, t)| {
-                                    s == cur_src && (s == ModSourceParam::Off || t == cur_ty)
-                                })
-                                .unwrap_or(0);
-                            let next = (pos as isize + delta)
-                                .clamp(0, UNIFIED_MOD_ITEMS.len() as isize - 1)
-                                as usize;
-                            if next != pos {
-                                let (_, src, ty) = UNIFIED_MOD_ITEMS[next];
-                                let setter = ParamSetter::new(g_mod_scroll.as_ref());
-                                let osc = &p_mod_scroll.oscs[osc_idx];
-                                setter.begin_set_parameter(&osc.mod_type);
-                                setter.set_parameter(&osc.mod_type, ty);
-                                setter.end_set_parameter(&osc.mod_type);
-                                setter.begin_set_parameter(&osc.mod_source);
-                                setter.set_parameter(&osc.mod_source, src);
-                                setter.end_set_parameter(&osc.mod_source);
-                            }
-                        },
-                        move |cx| {
-                            let p_mod_trig = p_mod_trig.clone();
-                            let p_mod_pop = p_mod_pop.clone();
-                            let g_mod_pop = g_mod_pop.clone();
-                            Dropdown::new(
-                                cx,
-                                move |cx| {
-                                    let p_m = p_mod_trig.clone();
-                                    HStack::new(cx, move |cx| {
-                                        build_dropdown_trigger_labels(
-                                            cx,
-                                            UiData::params.map(move |_| {
-                                                let osc = &p_m.oscs[osc_idx];
-                                                let src = osc.mod_source.value();
-                                                let ty = osc.mod_type.value();
-                                                let prefix = match ty {
-                                                    ModTypeParam::Pm => "FM",
-                                                    ModTypeParam::Rm => "RM",
-                                                };
-                                                match src {
-                                                    ModSourceParam::Off => "Off".to_string(),
-                                                    ModSourceParam::Osc1 => format!("{prefix} 1"),
-                                                    ModSourceParam::Osc2 => format!("{prefix} 2"),
-                                                    ModSourceParam::Osc3 => format!("{prefix} 3"),
-                                                    ModSourceParam::Osc4 => format!("{prefix} 4"),
-                                                }
-                                            }),
-                                        );
-                                    })
-                                    .width(Stretch(1.0))
-                                    .height(Stretch(1.0))
-                                    .child_top(Pixels(0.0))
-                                    .child_bottom(Pixels(0.0))
-                                    .overflow(Overflow::Hidden)
-                                },
-                                move |cx| {
-                                    for &(label, src, ty) in UNIFIED_MOD_ITEMS {
-                                        let p_set = p_mod_pop.clone();
-                                        let g_set = g_mod_pop.clone();
-                                        bold_label(cx, label, "dropdown-item").on_press(move |cx| {
-                                            let setter = ParamSetter::new(g_set.as_ref());
-                                            let osc = &p_set.oscs[osc_idx];
-                                            setter.begin_set_parameter(&osc.mod_type);
-                                            setter.set_parameter(&osc.mod_type, ty);
-                                            setter.end_set_parameter(&osc.mod_type);
-                                            setter.begin_set_parameter(&osc.mod_source);
-                                            setter.set_parameter(&osc.mod_source, src);
-                                            setter.end_set_parameter(&osc.mod_source);
-                                            cx.emit(PopupEvent::Close);
-                                        });
-                                    }
-                                },
-                            )
-                        },
+                        p_right,
+                        gui_right,
+                        move |p| &get_osc(p, osc_idx).warp2_mode,
+                        WARP_ITEMS,
                     )
                     .width(Stretch(1.0))
                     .height(Pixels(tokens::PILL_H));

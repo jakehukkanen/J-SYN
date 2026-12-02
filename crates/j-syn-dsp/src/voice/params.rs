@@ -44,8 +44,8 @@ impl VoiceBusOutput {
 #[derive(Debug, Clone, Copy)]
 pub struct VoiceControlOverrides {
     pub osc_wt_pos: [f32; 4],
-    pub osc_mod_depth: [f32; 4],
-    pub osc_warp_amount: [f32; 4],
+    pub osc_warp1_amount: [f32; 4],
+    pub osc_warp2_amount: [f32; 4],
     pub filter_cutoff_hz: [f32; 2],
     pub filter_res: [f32; 2],
     pub filter_drive: [f32; 2],
@@ -56,8 +56,8 @@ impl VoiceControlOverrides {
     pub fn from_params(params: &SynthParams) -> Self {
         Self {
             osc_wt_pos: std::array::from_fn(|i| params.oscs[i].wt_pos),
-            osc_mod_depth: std::array::from_fn(|i| params.oscs[i].mod_depth),
-            osc_warp_amount: std::array::from_fn(|i| params.oscs[i].warp_amount),
+            osc_warp1_amount: std::array::from_fn(|i| params.oscs[i].warp1_amount),
+            osc_warp2_amount: std::array::from_fn(|i| params.oscs[i].warp2_amount),
             filter_cutoff_hz: std::array::from_fn(|i| params.filters[i].cutoff_hz),
             filter_res: std::array::from_fn(|i| params.filters[i].resonance),
             filter_drive: std::array::from_fn(|i| params.filters[i].drive),

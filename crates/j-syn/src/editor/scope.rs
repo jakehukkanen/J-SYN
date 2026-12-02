@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use j_syn_dsp::mod_matrix::ModDestination;
-use j_syn_dsp::{EngineMode, ModOrder, WavetableBank};
+use j_syn_dsp::{EngineMode, WarpMode, WavetableBank};
 use nih_plug::prelude::Param;
 use nih_plug_vizia::vizia::prelude::*;
 use nih_plug_vizia::vizia::vg;
@@ -18,10 +18,10 @@ pub(crate) use j_syn_ui::scopes::{
 use super::mod_bar::ModUiState;
 use super::theme;
 use super::UiData;
-use crate::{JSynPluginParams, ModSourceParam, ModTypeParam, OscPluginParams};
+use crate::{JSynPluginParams, OscPluginParams};
 
 /// Live single-cycle wavetable preview canvas per oscillator,
-/// applying `Phase`, `Warp`, and simulated `PM` / `RM` from `Mod Source`.
+/// applying `Phase` and serial `WARP1 -> WARP2` (including simulated `FM` / `RM` taps).
 pub struct WavetableScope {
     osc_idx: usize,
     bank: Arc<WavetableBank>,
@@ -40,25 +40,12 @@ fn osc_preview_signature(osc: &OscPluginParams) -> u64 {
     mix(osc.level.value().to_bits() as u64);
     mix(osc.wt_select.value() as u64);
     mix(osc.phase.value().to_bits() as u64);
-    mix(osc.warp_mode.value() as u64);
-    mix(osc.warp_amount.value().to_bits() as u64);
-    mix(osc.mod_source.value() as u64);
-    mix(osc.mod_type.value() as u64);
-    mix(osc.mod_order.value() as u64);
-    mix(osc.mod_depth.value().to_bits() as u64);
+    mix(osc.warp1_mode.value() as u64);
+    mix(osc.warp1_amount.value().to_bits() as u64);
+    mix(osc.warp2_mode.value() as u64);
+    mix(osc.warp2_amount.value().to_bits() as u64);
     mix(osc.pitch.value().to_bits() as u64);
     h
-}
-
-#[inline]
-fn mod_source_index(src: ModSourceParam) -> Option<usize> {
-    match src {
-        ModSourceParam::Off => None,
-        ModSourceParam::Osc1 => Some(0),
-        ModSourceParam::Osc2 => Some(1),
-        ModSourceParam::Osc3 => Some(2),
-        ModSourceParam::Osc4 => Some(3),
-    }
 }
 
 impl WavetableScope {
@@ -78,9 +65,13 @@ impl WavetableScope {
         .build(cx, move |cx| {
             let scope_lens = UiData::params.map(move |p| {
                 let osc = &p.oscs[osc_idx];
-                let mod_sig = mod_source_index(osc.mod_source.value())
+                let mod1_sig = WarpMode::from(osc.warp1_mode.value())
+                    .mod_source_osc_index()
                     .map(|m_idx| osc_preview_signature(&p.oscs[m_idx]));
-                (osc_preview_signature(osc), mod_sig)
+                let mod2_sig = WarpMode::from(osc.warp2_mode.value())
+                    .mod_source_osc_index()
+                    .map(|m_idx| osc_preview_signature(&p.oscs[m_idx]));
+                (osc_preview_signature(osc), mod1_sig, mod2_sig)
             });
             Binding::new(cx, scope_lens, |cx, _| {
                 cx.needs_redraw();
@@ -151,47 +142,61 @@ impl View for WavetableScope {
         let phase_offset = ((osc.phase.value() / 360.0)
             + tel.dest_offset(ModDestination::osc_phase(self.osc_idx)))
         .rem_euclid(1.0);
-        let warp_mode = osc.warp_mode.value().into();
-        let warp_amount = (osc.warp_amount.value()
+        let warp1_mode = WarpMode::from(osc.warp1_mode.value());
+        let warp1_amount = (osc.warp1_amount.value()
             + tel.dest_offset(ModDestination::osc_warp(self.osc_idx)))
         .clamp(0.0, 1.0);
-        let mod_type = osc.mod_type.value();
-        let mod_depth = (osc.mod_depth.value()
+        let warp2_mode = WarpMode::from(osc.warp2_mode.value());
+        let warp2_amount = (osc.warp2_amount.value()
             + tel.dest_offset(ModDestination::osc_mod_depth(self.osc_idx)))
         .clamp(0.0, 1.0);
-        let mod_order: ModOrder = osc.mod_order.value().into();
 
-        let mod_idx_opt = mod_source_index(osc.mod_source.value());
-        let mod_custom_guard;
-        let mod_info = if let Some(m_idx) = mod_idx_opt.filter(|_| mod_depth > 1e-4) {
+        let car_semi =
+            osc.pitch.value() + tel.dest_offset(ModDestination::osc_pitch(self.osc_idx)) * 96.0;
+        let sample_slot_mod = |mode: WarpMode, amt: f32, base_p: f32| -> f32 {
+            let Some(m_idx) = mode.mod_source_osc_index().filter(|_| amt > 1e-4) else {
+                return 0.0;
+            };
             let m_osc = &self.params.oscs[m_idx];
+            let m_custom_guard;
             let m_wt: &j_syn_dsp::Wavetable = match m_osc.wt_select.value().factory_preset() {
                 Some(preset) => self.bank.factory_table(preset),
                 None => {
-                    mod_custom_guard = self.bank.osc_tables[m_idx].load();
-                    &mod_custom_guard
+                    m_custom_guard = self.bank.osc_tables[m_idx].load();
+                    &m_custom_guard
                 }
             };
-            let car_semi = osc.pitch.value()
-                + tel.dest_offset(ModDestination::osc_pitch(self.osc_idx)) * 96.0;
-            let mod_semi =
+            let m_semi =
                 m_osc.pitch.value() + tel.dest_offset(ModDestination::osc_pitch(m_idx)) * 96.0;
-            let ratio = 2.0_f32.powf((mod_semi - car_semi) / 12.0).clamp(0.25, 8.0);
-            Some((
+            let ratio = 2.0_f32.powf((m_semi - car_semi) / 12.0).clamp(0.25, 8.0);
+            let m_phase_off = ((m_osc.phase.value() / 360.0)
+                + tel.dest_offset(ModDestination::osc_phase(m_idx)))
+            .rem_euclid(1.0);
+            let mod_p = (base_p * ratio + m_phase_off).rem_euclid(1.0);
+            let m_wt_pos = (m_osc.wt_pos.value()
+                + tel.dest_offset(ModDestination::osc_wt_pos(m_idx)))
+            .clamp(0.0, 1.0);
+            let m_w1_mode = WarpMode::from(m_osc.warp1_mode.value());
+            let m_w1_amt = (m_osc.warp1_amount.value()
+                + tel.dest_offset(ModDestination::osc_warp(m_idx)))
+            .clamp(0.0, 1.0);
+            let m_w2_mode = WarpMode::from(m_osc.warp2_mode.value());
+            let m_w2_amt = (m_osc.warp2_amount.value()
+                + tel.dest_offset(ModDestination::osc_mod_depth(m_idx)))
+            .clamp(0.0, 1.0);
+            j_syn_dsp::sample_with_dual_warp(
                 m_wt,
-                (m_osc.wt_pos.value() + tel.dest_offset(ModDestination::osc_wt_pos(m_idx)))
-                    .clamp(0.0, 1.0),
-                ((m_osc.phase.value() / 360.0)
-                    + tel.dest_offset(ModDestination::osc_phase(m_idx)))
-                .rem_euclid(1.0),
-                m_osc.warp_mode.value().into(),
-                (m_osc.warp_amount.value() + tel.dest_offset(ModDestination::osc_warp(m_idx)))
-                    .clamp(0.0, 1.0),
-                m_osc.mod_order.value().into(),
-                ratio,
-            ))
-        } else {
-            None
+                m_wt_pos,
+                mod_p,
+                0.0,
+                m_w1_mode,
+                m_w1_amt,
+                0.0,
+                m_w2_mode,
+                m_w2_amt,
+                0.0,
+                EngineMode::Vintage2007,
+            )
         };
 
         const PREVIEW_PTS: usize = 128;
@@ -199,68 +204,38 @@ impl View for WavetableScope {
         for (i, pt) in pts.iter_mut().enumerate() {
             let base_p = i as f32 / (PREVIEW_PTS - 1) as f32;
             let car_p = (base_p + phase_offset).rem_euclid(1.0);
-            *pt = if let Some((
-                m_wt,
-                m_wt_pos,
-                m_phase_off,
-                m_warp_mode,
-                m_warp_amt,
-                m_mod_order,
-                ratio,
-            )) = mod_info
-            {
-                let mod_p = (base_p * ratio + m_phase_off).rem_euclid(1.0);
-                let mod_sig = j_syn_dsp::sample_with_warp_and_pm(
-                    m_wt,
-                    m_wt_pos,
-                    mod_p,
-                    0.0,
-                    m_warp_mode,
-                    m_warp_amt,
-                    0.0,
-                    m_mod_order,
-                    EngineMode::Vintage2007,
-                );
-                match mod_type {
-                    ModTypeParam::Pm => j_syn_dsp::sample_with_warp_and_pm(
-                        wt,
-                        wt_pos,
-                        car_p,
-                        0.0,
-                        warp_mode,
-                        warp_amount,
-                        mod_sig * mod_depth,
-                        mod_order,
-                        EngineMode::Vintage2007,
-                    ),
-                    ModTypeParam::Rm => {
-                        let car_sig = j_syn_dsp::sample_with_warp_and_pm(
-                            wt,
-                            wt_pos,
-                            car_p,
-                            0.0,
-                            warp_mode,
-                            warp_amount,
-                            0.0,
-                            mod_order,
-                            EngineMode::Vintage2007,
-                        );
-                        car_sig * ((1.0 - mod_depth) + mod_depth * mod_sig)
-                    }
-                }
+            let mod1_sig = sample_slot_mod(warp1_mode, warp1_amount, base_p);
+            let mod2_sig = sample_slot_mod(warp2_mode, warp2_amount, base_p);
+            let fm1 = if warp1_mode.is_fm() {
+                mod1_sig * warp1_amount
             } else {
-                j_syn_dsp::sample_with_warp_and_pm(
-                    wt,
-                    wt_pos,
-                    car_p,
-                    0.0,
-                    warp_mode,
-                    warp_amount,
-                    0.0,
-                    mod_order,
-                    EngineMode::Vintage2007,
-                )
+                0.0
             };
+            let fm2 = if warp2_mode.is_fm() {
+                mod2_sig * warp2_amount
+            } else {
+                0.0
+            };
+            let mut sig = j_syn_dsp::sample_with_dual_warp(
+                wt,
+                wt_pos,
+                car_p,
+                0.0,
+                warp1_mode,
+                warp1_amount,
+                fm1,
+                warp2_mode,
+                warp2_amount,
+                fm2,
+                EngineMode::Vintage2007,
+            );
+            if warp1_mode.is_rm() {
+                sig *= (1.0 - warp1_amount) + warp1_amount * mod1_sig;
+            }
+            if warp2_mode.is_rm() {
+                sig *= (1.0 - warp2_amount) + warp2_amount * mod2_sig;
+            }
+            *pt = sig;
         }
 
         let pad_x = 4.0 * dpx;

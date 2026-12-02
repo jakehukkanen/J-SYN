@@ -779,3 +779,83 @@ fn wavetable_v1_v2_basic_shapes_migrate_to_interp_while_v3_keeps_snapping() {
         "Basic Shapes Interp"
     );
 }
+
+#[test]
+fn v1_to_v3_osc_warp_migration_handles_swap_and_direct_modes() {
+    let params = Arc::new(JSynPluginParams::default());
+    let bank = Arc::new(WavetableBank::new());
+
+    // 1. Legacy PmThenWarp with both WARP and MOD active -> swaps WARP1=MOD, WARP2=WARP
+    //    and swaps Osc1Warp <-> Osc1ModDepth in ModMatrixState.
+    let rec_swap = Arc::new(RecordingGuiContext::default());
+    let gui_swap: Arc<dyn GuiContext> = rec_swap.clone();
+    let mut p_swap = JSynPatch::default();
+    p_swap.version = 3;
+    p_swap.enum_names.insert("warp_mode_1".into(), "B+".into());
+    p_swap.params.insert("warp_amt_1".into(), 0.75);
+    p_swap.enum_names.insert("mod_src_1".into(), "Osc 2".into());
+    p_swap.enum_names.insert("mod_type_1".into(), "PM".into());
+    p_swap.params.insert("mod_depth_1".into(), 0.40);
+    p_swap.enum_names.insert("mod_order_1".into(), "PM>W".into());
+    p_swap.mod_matrix.slots[0].enabled = true;
+    p_swap.mod_matrix.slots[0].source = ModMatrixSource::Env2;
+    p_swap.mod_matrix.slots[0].destination = ModDestination::Osc1Warp;
+    p_swap.mod_matrix.slots[0].depth = 0.5;
+    p_swap.mod_matrix.slots[1].enabled = true;
+    p_swap.mod_matrix.slots[1].source = ModMatrixSource::ModSeq1;
+    p_swap.mod_matrix.slots[1].destination = ModDestination::Osc1ModDepth;
+    p_swap.mod_matrix.slots[1].depth = 0.3;
+
+    p_swap.apply(&params, &gui_swap, &bank);
+    assert_eq!(rec_swap.written_label(&params, "warp_mode_1"), "FM 2");
+    assert!((rec_swap.written_norm(&params, "warp_amt_1") - 0.40).abs() < 1e-5);
+    assert_eq!(rec_swap.written_label(&params, "warp2_mode_1"), "B+");
+    assert!((rec_swap.written_norm(&params, "mod_depth_1") - 0.75).abs() < 1e-5);
+    let mm_swapped = params.mod_matrix.snapshot();
+    assert_eq!(mm_swapped.slots[0].destination, ModDestination::Osc1ModDepth);
+    assert_eq!(mm_swapped.slots[1].destination, ModDestination::Osc1Warp);
+
+    // 2. Legacy WarpThenPm with both active -> direct WARP1=WARP, WARP2=MOD (no swap).
+    let rec_direct = Arc::new(RecordingGuiContext::default());
+    let gui_direct: Arc<dyn GuiContext> = rec_direct.clone();
+    let mut p_direct = JSynPatch::default();
+    p_direct.version = 3;
+    p_direct.enum_names.insert("warp_mode_1".into(), "SP".into());
+    p_direct.params.insert("warp_amt_1".into(), 0.60);
+    p_direct.enum_names.insert("mod_src_1".into(), "Osc 3".into());
+    p_direct.enum_names.insert("mod_type_1".into(), "RM".into());
+    p_direct.params.insert("mod_depth_1".into(), 0.80);
+    p_direct.enum_names.insert("mod_order_1".into(), "W>FM".into());
+    p_direct.mod_matrix.slots[0].enabled = true;
+    p_direct.mod_matrix.slots[0].source = ModMatrixSource::Env2;
+    p_direct.mod_matrix.slots[0].destination = ModDestination::Osc1Warp;
+
+    p_direct.apply(&params, &gui_direct, &bank);
+    assert_eq!(rec_direct.written_label(&params, "warp_mode_1"), "SP");
+    assert!((rec_direct.written_norm(&params, "warp_amt_1") - 0.60).abs() < 1e-5);
+    assert_eq!(rec_direct.written_label(&params, "warp2_mode_1"), "RM 3");
+    assert!((rec_direct.written_norm(&params, "mod_depth_1") - 0.80).abs() < 1e-5);
+    assert_eq!(
+        params.mod_matrix.snapshot().slots[0].destination,
+        ModDestination::Osc1Warp
+    );
+
+    // 3. Only MOD active + v1 normalized warp_mode_2 (1/3 -> B-) + "None" -> "Off" alias.
+    let rec_single = Arc::new(RecordingGuiContext::default());
+    let gui_single: Arc<dyn GuiContext> = rec_single.clone();
+    let mut p_single = JSynPatch::default();
+    p_single.version = 1;
+    p_single.enum_names.insert("warp_mode_1".into(), "None".into());
+    p_single.params.insert("mod_src_1".into(), 1.0); // Osc 4 (4/4)
+    p_single.params.insert("mod_depth_1".into(), 0.55);
+    p_single.params.insert("warp_mode_2".into(), 1.0 / 3.0); // v1 B- (index 1 of 3 steps)
+    p_single.params.insert("warp_amt_2".into(), 0.35);
+
+    p_single.apply(&params, &gui_single, &bank);
+    assert_eq!(rec_single.written_label(&params, "warp_mode_1"), "Off");
+    assert_eq!(rec_single.written_label(&params, "warp2_mode_1"), "FM 4");
+    assert!((rec_single.written_norm(&params, "mod_depth_1") - 0.55).abs() < 1e-5);
+    assert_eq!(rec_single.written_label(&params, "warp_mode_2"), "B-");
+    assert!((rec_single.written_norm(&params, "warp_amt_2") - 0.35).abs() < 1e-5);
+    assert_eq!(rec_single.written_label(&params, "warp2_mode_2"), "Off");
+}

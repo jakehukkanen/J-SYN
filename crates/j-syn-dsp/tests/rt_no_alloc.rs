@@ -7,8 +7,8 @@ use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use j_syn_dsp::{
     DirectDest, EngineMode, FilterBusDest, FilterMode, FilterRouting, FilterSlope, FxBusTopology,
     FxSlotParams, FxType, InsertMode, InsertPosition, MAX_FX_STACK, MAX_VOICES, ModDestination,
-    ModMatrixSource, ModSeqMode, ModSeqPlayMode, ModSeqRetrig, ModSlot, ModSource, NoiseType,
-    OscPitchMode, PolyMode, SynthEngine, SynthParams, WarpMode, WavetableBank,
+    ModMatrixSource, ModSeqMode, ModSeqPlayMode, ModSeqRetrig, ModSlot, NoiseType, OscPitchMode,
+    PolyMode, SynthEngine, SynthParams, WarpMode, WavetableBank,
 };
 
 #[global_allocator]
@@ -39,8 +39,8 @@ fn audio_thread_polyphony_mpe_voice_stealing_and_all_fx_zero_alloc() {
         osc.unison = 4;
         osc.detune = 0.3;
         osc.spread = 0.7;
-        osc.warp_mode = WarpMode::from_index(i);
-        osc.warp_amount = 0.4;
+        osc.warp1_mode = WarpMode::from_index(i);
+        osc.warp1_amount = 0.4;
         osc.pitch_mode = if i % 2 == 0 {
             OscPitchMode::Semitones
         } else {
@@ -48,10 +48,10 @@ fn audio_thread_polyphony_mpe_voice_stealing_and_all_fx_zero_alloc() {
         };
         osc.hz_offset = if i == 2 { 12.5 } else { 0.0 };
     }
-    params.oscs[1].mod_source = ModSource::Osc1;
-    params.oscs[1].mod_depth = 0.35;
-    params.oscs[2].mod_source = ModSource::Osc2;
-    params.oscs[2].mod_depth = 0.25;
+    params.oscs[1].warp2_mode = WarpMode::Fm1;
+    params.oscs[1].warp2_amount = 0.35;
+    params.oscs[2].warp2_mode = WarpMode::Fm2;
+    params.oscs[2].warp2_amount = 0.25;
 
     params.noise.enabled = true;
     params.noise.noise_type = NoiseType::Pink;
