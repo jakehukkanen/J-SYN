@@ -533,7 +533,7 @@ where
                     .child_top(Pixels(0.0))
                     .child_bottom(Pixels(0.0))
                     .overflow(Overflow::Hidden)
-                    .on_press(|cx| {
+                    .on_press_down(|cx| {
                         // Reset any stale submenu state when opening/toggling via trigger.
                         cx.emit(CascadingMenuEvent::Open(None));
                     })
