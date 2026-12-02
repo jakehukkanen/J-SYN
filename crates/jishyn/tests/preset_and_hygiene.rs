@@ -1,0 +1,861 @@
+//! Frozen preset snapshot locks, parameter ID stability checks, and anti-slop structural tests.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use jishyn::JishynPluginParams;
+use jishyn::presets::JishynPatch;
+use jishyn_dsp::WavetableBank;
+use jishyn_dsp::mod_matrix::{ModDestination, ModMatrixSource};
+use nih_plug::params::internals::ParamPtr;
+use nih_plug::prelude::{GuiContext, Params, PluginApi, PluginState};
+
+#[derive(Default)]
+struct RecordingGuiContext {
+    written: Mutex<HashMap<ParamPtr, f32>>,
+    writes: std::sync::atomic::AtomicUsize,
+}
+
+impl RecordingGuiContext {
+    fn write_count(&self) -> usize {
+        self.writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn reset_write_count(&self) {
+        self.writes.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn written_label(&self, params: &JishynPluginParams, target_id: &str) -> String {
+        let (_, ptr, _) = params
+            .param_map()
+            .into_iter()
+            .find(|(id, _, _)| id == target_id)
+            .unwrap_or_else(|| panic!("Missing parameter ID '{target_id}'"));
+        let norm = self
+            .written
+            .lock()
+            .unwrap()
+            .get(&ptr)
+            .copied()
+            .unwrap_or_else(|| unsafe { ptr.unmodulated_normalized_value() });
+        // SAFETY: `ptr` comes from `params.param_map()` on a live `JishynPluginParams`.
+        unsafe { ptr.normalized_value_to_string(norm, false) }
+    }
+
+    fn written_norm(&self, params: &JishynPluginParams, target_id: &str) -> f32 {
+        let (_, ptr, _) = params
+            .param_map()
+            .into_iter()
+            .find(|(id, _, _)| id == target_id)
+            .unwrap_or_else(|| panic!("Missing parameter ID '{target_id}'"));
+        self.written
+            .lock()
+            .unwrap()
+            .get(&ptr)
+            .copied()
+            .unwrap_or_else(|| unsafe { ptr.unmodulated_normalized_value() })
+    }
+}
+
+impl GuiContext for RecordingGuiContext {
+    fn plugin_api(&self) -> PluginApi {
+        PluginApi::Standalone
+    }
+
+    fn request_resize(&self) -> bool {
+        false
+    }
+
+    unsafe fn raw_begin_set_parameter(&self, _param: ParamPtr) {}
+
+    unsafe fn raw_set_parameter_normalized(&self, param: ParamPtr, normalized: f32) {
+        self.written.lock().unwrap().insert(param, normalized);
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    unsafe fn raw_end_set_parameter(&self, _param: ParamPtr) {}
+
+    fn get_state(&self) -> PluginState {
+        PluginState {
+            version: String::new(),
+            params: Default::default(),
+            fields: Default::default(),
+        }
+    }
+
+    fn set_state(&self, _state: PluginState) {}
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/jishyn has workspace root")
+        .to_path_buf()
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.filter_map(|e| e.ok()) {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_rs_files(&p, out);
+        } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(p);
+        }
+    }
+}
+
+#[test]
+fn frozen_legacy_v1_fixture_migrates_cleanly() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy_v1.json");
+    let patch = JishynPatch::load_from_file(&fixture).expect("load frozen v1 fixture");
+
+    let params = Arc::new(JishynPluginParams::default());
+    let rec = Arc::new(RecordingGuiContext::default());
+    let gui_ctx: Arc<dyn GuiContext> = rec.clone();
+    let bank = Arc::new(WavetableBank::new());
+    patch.apply(&params, &gui_ctx, &bank);
+
+    // v0.1 10-variant normalized FX types migrate cleanly
+    assert_eq!(rec.written_label(&params, "fx_type_1"), "Reverb");
+    assert_eq!(rec.written_label(&params, "fx_type_2"), "Distortion");
+    assert_eq!(rec.written_label(&params, "fx_type_3"), "Dispersion");
+    assert_eq!(rec.written_label(&params, "bus_b_fx_type_1"), "Clipper");
+
+    // Legacy enum name aliases migrate cleanly
+    assert_eq!(
+        rec.written_label(&params, "fx_bus_topo"),
+        "Serial (A -> B | C)"
+    );
+    assert_eq!(rec.written_label(&params, "f1_out_bus"), "Bus C");
+    assert_eq!(rec.written_label(&params, "ins_mode_1"), "T -> M");
+    assert_eq!(rec.written_label(&params, "ins_pos_1"), "| F1");
+
+    // ModMatrix slot preserved
+    let mat = params.mod_matrix.snapshot();
+    assert!(mat.slots[0].enabled);
+    assert_eq!(mat.slots[0].source, ModMatrixSource::Env2);
+    assert_eq!(mat.slots[0].destination, ModDestination::Filter1Cutoff);
+    assert!((mat.slots[0].depth - 0.45).abs() < 1e-4);
+}
+
+#[test]
+fn frozen_current_v2_fixture_resolves_and_persists_cleanly() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/current_v2.json");
+    let patch = JishynPatch::load_from_file(&fixture).expect("load frozen v2 fixture");
+
+    let params = Arc::new(JishynPluginParams::default());
+    let rec = Arc::new(RecordingGuiContext::default());
+    let gui_ctx: Arc<dyn GuiContext> = rec.clone();
+    let bank = Arc::new(WavetableBank::new());
+    let macro_names = patch.apply(&params, &gui_ctx, &bank);
+
+    assert!((rec.written_norm(&params, "mpe_en") - 1.0).abs() < 1e-4);
+    assert_eq!(rec.written_label(&params, "mpe_pb"), "48");
+    assert_eq!(rec.written_label(&params, "fx_bus_topo"), "A+B -> C");
+    assert_eq!(rec.written_label(&params, "fx_type_1"), "OTT");
+    assert_eq!(rec.written_label(&params, "fx_stack_1"), "2");
+    assert!((rec.written_norm(&params, "fx_p1_1") - 0.75).abs() < 1e-4);
+    assert_eq!(rec.written_label(&params, "bus_b_fx_type_1"), "Dispersion");
+    assert_eq!(rec.written_label(&params, "bus_c_fx_type_1"), "Limiter");
+    assert_eq!(rec.written_label(&params, "flt_mode_1"), "Scream");
+    assert_eq!(rec.written_label(&params, "flt_slope_1"), "24 dB");
+    assert_eq!(macro_names[0], "OTT AMT");
+
+    // Legacy v2 preset without `fx_rack_order` automatically builds explicit active lane order
+    let recalled_order = params.fx_rack_order.snapshot();
+    assert!(recalled_order.explicit);
+    assert_eq!(recalled_order.active_slots(0), &[0]);
+    assert_eq!(recalled_order.active_slots(1), &[0]);
+    assert_eq!(recalled_order.active_slots(2), &[0]);
+
+    // Capture -> JSON -> reload preserves mod_matrix, modseq_steps, fx_rack_order, macro_names, and captured params
+    let captured = JishynPatch::capture("roundtrip", &params);
+    let json = serde_json::to_string(&captured).expect("serialize captured patch");
+    let reloaded: JishynPatch = serde_json::from_str(&json).expect("deserialize captured patch");
+    assert_eq!(reloaded.mod_matrix, params.mod_matrix.snapshot());
+    assert_eq!(reloaded.modseq_steps, params.modseq_steps.snapshot());
+    assert_eq!(reloaded.fx_rack_order, captured.fx_rack_order);
+    assert_eq!(reloaded.macro_names[0], "OTT AMT");
+    assert_eq!(reloaded.params, captured.params);
+    assert!(
+        !reloaded.params.contains_key("fx_type_30"),
+        "Inactive extended slot 30 should be omitted from compact preset JSON"
+    );
+}
+
+#[test]
+fn phase_b_30_slot_mod_destination_and_fx_rack_order_serde_roundtrip() {
+    use jishyn_dsp::{FxRackOrder, ModDestination};
+
+    let cases = [
+        ("\"Fx1P1\"", ModDestination::fx_bus_slot_param(0, 0, 0)),
+        ("\"Fx8P4\"", ModDestination::fx_bus_slot_param(0, 7, 3)),
+        ("\"BusAFx1P5\"", ModDestination::fx_bus_slot_param(0, 0, 4)),
+        ("\"BusAFx30P16\"", ModDestination::fx_bus_slot_param(0, 29, 15)),
+        ("\"BusBFx8P16\"", ModDestination::fx_bus_slot_param(1, 7, 15)),
+        ("\"BusCFx30P1\"", ModDestination::fx_bus_slot_param(2, 29, 0)),
+        ("\"Filter1Cutoff\"", ModDestination::Filter1Cutoff),
+        ("\"BusCLevel\"", ModDestination::BusCLevel),
+    ];
+    for (json, expected) in cases {
+        let parsed: ModDestination = serde_json::from_str(json).expect("parse ModDestination");
+        assert_eq!(parsed, expected);
+        let encoded = serde_json::to_string(&parsed).expect("serialize ModDestination");
+        assert_eq!(encoded, json);
+    }
+
+    let mut order = FxRackOrder::empty_explicit();
+    assert!(order.insert_at(0, 0, 29));
+    assert!(order.insert_at(0, 0, 2));
+    assert!(order.insert_at(2, 0, 15));
+    let json = serde_json::to_string(&order).expect("serialize FxRackOrder");
+    let decoded: FxRackOrder = serde_json::from_str(&json).expect("deserialize FxRackOrder");
+    assert_eq!(decoded, order);
+    assert_eq!(decoded.active_slots(0), &[2, 29]);
+    assert_eq!(decoded.active_slots(2), &[15]);
+}
+
+#[test]
+fn canonical_parameter_ids_are_unique_and_stable() {
+    let params = JishynPluginParams::default();
+    let map = params.param_map();
+    let mut seen = HashSet::with_capacity(map.len());
+    for (id, _, _) in &map {
+        assert!(
+            seen.insert(id.as_str()),
+            "Duplicate nih-plug parameter ID: {id}"
+        );
+    }
+
+    // Core frozen IDs that must never be renamed without an explicit migration
+    let required_ids = [
+        "master_vol",
+        "dc_blocker",
+        "master_limiter",
+        "modseq_swing",
+        "hq_mode",
+        "mono_legato",
+        "glide_ms",
+        "pb_range",
+        "mpe_en",
+        "mpe_pb",
+        "amp_atk",
+        "amp_dec",
+        "amp_sus",
+        "amp_rel",
+        "bus_a_lvl",
+        "bus_a_pan",
+        "bus_b_lvl",
+        "bus_b_pan",
+        "bus_c_lvl",
+        "bus_c_pan",
+        "fx_bus_topo",
+        "sub_en",
+        "sub_cutoff",
+        "sub_drive",
+        "sub_lvl",
+        "fx_type_1",
+        "fx_en_1",
+        "fx_stack_1",
+        "fx_p1_1",
+        "bus_b_fx_type_1",
+        "bus_c_fx_type_1",
+        "flt_mode_1",
+        "flt_slope_1",
+        "ins_mode_1",
+        "ins_pos_1",
+        "ms_mode_1",
+        "ms_sync_1",
+        "ms_rate_1",
+    ];
+    for id in required_ids {
+        assert!(
+            seen.contains(id),
+            "Canonical parameter ID '{id}' is missing (accidental rename breaks presets!)"
+        );
+    }
+}
+
+#[test]
+fn anti_slop_no_raw_hex_colors_in_editor_or_ui_rust_outside_theme() {
+    let root = workspace_root();
+    let mut files = Vec::new();
+    collect_rs_files(&root.join("crates/jishyn/src/editor"), &mut files);
+    collect_rs_files(&root.join("crates/jishyn-ui/src"), &mut files);
+
+    for path in files {
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if fname == "theme.rs" {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).expect("read rs file");
+        let prod_src = src.split("#[cfg(test)]").next().unwrap_or(&src);
+        for (line_idx, line) in prod_src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let bytes = code.as_bytes();
+            let mut i = 0;
+            while i + 7 < bytes.len() {
+                if bytes[i] == b'"' && bytes[i + 1] == b'#' {
+                    let hex_len = bytes[i + 2..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_hexdigit())
+                        .count();
+                    if (hex_len == 6 || hex_len == 8) && bytes.get(i + 2 + hex_len) == Some(&b'"') {
+                        panic!(
+                            "Raw hardcoded hex color in {}:{} -> {}",
+                            path.display(),
+                            line_idx + 1,
+                            line.trim()
+                        );
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+}
+
+#[test]
+fn anti_slop_no_add_timer_no_zindex_in_fx_scrollview_and_no_focus_within() {
+    let root = workspace_root();
+
+    // 1. Zero cx.add_timer calls across editor/, jishyn-ui/, and plugins/ (vizia_baseview never calls cx.process_timers())
+    let mut ui_files = Vec::new();
+    collect_rs_files(&root.join("crates/jishyn/src/editor"), &mut ui_files);
+    collect_rs_files(&root.join("crates/jishyn-ui/src"), &mut ui_files);
+    collect_rs_files(&root.join("crates/plugins"), &mut ui_files);
+    let mut timer_hits = Vec::new();
+    for path in &ui_files {
+        let src = std::fs::read_to_string(path).expect("read ui file");
+        let prod_src = src.split("#[cfg(test)]").next().unwrap_or(&src);
+        for (idx, line) in prod_src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains("add_timer(") {
+                timer_hits.push(format!("{}:{}", path.display(), idx + 1));
+            }
+        }
+    }
+    assert!(
+        timer_hits.is_empty(),
+        "Forbidden cx.add_timer() calls (vizia_baseview never calls process_timers(); use FrameSyncView + Binding on FrameSyncToken instead): {timer_hits:?}"
+    );
+
+    // 2. Zero .z_index( inside fx_rack/ or jishyn-ui/src/fx_units/ (ScrollView clip bug)
+    let mut fx_ui_files = Vec::new();
+    collect_rs_files(
+        &root.join("crates/jishyn/src/editor/fx_rack"),
+        &mut fx_ui_files,
+    );
+    collect_rs_files(&root.join("crates/jishyn-ui/src/fx_units"), &mut fx_ui_files);
+    for path in &fx_ui_files {
+        let src = std::fs::read_to_string(path).expect("read fx ui file");
+        let prod_src = src.split("#[cfg(test)]").next().unwrap_or(&src);
+        for (idx, line) in prod_src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            assert!(
+                !code.contains(".z_index("),
+                "Forbidden .z_index() inside ScrollView FX UI at {}:{}",
+                path.display(),
+                idx + 1
+            );
+            assert!(
+                !code.to_ascii_lowercase().contains("snapin"),
+                "Use 'FX Unit' (fx_unit), never 'snapin', at {}:{}",
+                path.display(),
+                idx + 1
+            );
+        }
+    }
+
+    // 3. Zero :focus-within in theme.css
+    let css = std::fs::read_to_string(root.join("crates/jishyn-ui/src/theme.css"))
+        .expect("read theme.css");
+    assert!(
+        !css.contains(":focus-within"),
+        "Unsupported Vizia CSS selector :focus-within crashes Ableton Live"
+    );
+}
+
+#[test]
+fn mod_matrix_256_slots_trimmed_json_roundtrip_and_4_slot_modseq_migration() {
+    use jishyn_dsp::{ModMatrixState, ModSeqStepBank, NUM_MODSEQS};
+
+    let empty = ModMatrixState::default();
+    let empty_json = serde_json::to_string(&empty).expect("serialize empty matrix");
+    assert_eq!(empty_json, r#"{"slots":[]}"#);
+
+    let mut small = ModMatrixState::default();
+    small.assign_or_update(ModMatrixSource::Env5, ModDestination::Filter1Cutoff, 0.5);
+    small.assign_or_update(ModMatrixSource::ModSeq8, ModDestination::Osc2Pan, -0.3);
+    let json = serde_json::to_string(&small).expect("serialize compact matrix");
+    let parsed_val: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed_val["slots"].as_array().unwrap().len(), 2);
+
+    let decoded: ModMatrixState = serde_json::from_str(&json).expect("deserialize compact matrix");
+    assert_eq!(decoded, small);
+    assert!(decoded.is_source_routed(ModMatrixSource::Env5));
+    assert!(decoded.is_source_routed(ModMatrixSource::ModSeq8));
+
+    // Legacy 4-slot ModSeqStepBank JSON pads cleanly to 8 slots
+    let default_bank = ModSeqStepBank::default();
+    let legacy_json = serde_json::json!({
+        "seqs": &default_bank.seqs[0..4],
+        "msegs": &default_bank.msegs[0..4],
+    });
+    let decoded_bank: ModSeqStepBank =
+        serde_json::from_value(legacy_json).expect("deserialize 4-slot ModSeqStepBank");
+    assert_eq!(decoded_bank.seqs[0..4], default_bank.seqs[0..4]);
+    assert_eq!(decoded_bank.msegs[0..4], default_bank.msegs[0..4]);
+    assert_eq!(decoded_bank.seqs.len(), NUM_MODSEQS);
+    assert_eq!(decoded_bank.msegs.len(), NUM_MODSEQS);
+
+    // Legacy v0.4.x 16-step rows without `span` field deserialize cleanly and pad to 32 steps
+    let legacy_16step_row = serde_json::json!([
+        {"start_level": 1.0, "end_level": 0.0, "tension": 0.0, "shape": "RampDown"},
+        {"start_level": 0.5, "end_level": 0.5, "tension": 0.0, "shape": "Flat"}
+    ]);
+    let legacy_16_bank = serde_json::json!({
+        "seqs": [legacy_16step_row],
+        "msegs": [&default_bank.msegs[0]]
+    });
+    let decoded_16: ModSeqStepBank =
+        serde_json::from_value(legacy_16_bank).expect("deserialize legacy 16-step row");
+    assert_eq!(decoded_16.seqs[0].len(), 32);
+    assert_eq!(decoded_16.seqs[0][0].span, jishyn_dsp::ModSeqStepSpan::Full);
+    assert_eq!(decoded_16.seqs[0][0].start_level, 1.0);
+    assert_eq!(decoded_16.seqs[0][16], jishyn_dsp::ModSeqStep::default());
+
+    // ModSeqStepSpan::Quarter1..=Quarter4 JSON serde roundtrip
+    let mut quarter_bank = ModSeqStepBank::default();
+    let q_spans = [
+        jishyn_dsp::ModSeqStepSpan::Quarter1,
+        jishyn_dsp::ModSeqStepSpan::Quarter2,
+        jishyn_dsp::ModSeqStepSpan::Quarter3,
+        jishyn_dsp::ModSeqStepSpan::Quarter4,
+    ];
+    let q_shapes = [
+        jishyn_dsp::ModSeqStepShape::RampDown3x,
+        jishyn_dsp::ModSeqStepShape::TriSine3x,
+        jishyn_dsp::ModSeqStepShape::Square3x,
+        jishyn_dsp::ModSeqStepShape::TriSine3x,
+    ];
+    for (i, (&span, &shape)) in q_spans.iter().zip(q_shapes.iter()).enumerate() {
+        quarter_bank.seqs[0][i] = jishyn_dsp::ModSeqStep::stamped_with_span(shape, 0.8, 0.0, span);
+    }
+    let q_json = serde_json::to_string(&quarter_bank).expect("serialize quarter spans");
+    let q_decoded: ModSeqStepBank =
+        serde_json::from_str(&q_json).expect("deserialize quarter spans");
+    assert_eq!(q_decoded.seqs[0][..4], quarter_bank.seqs[0][..4]);
+}
+
+#[test]
+fn legacy_v1_modseq_num_steps_rescales_from_16_to_32_and_defaults_row_params() {
+    let v1_json = serde_json::json!({
+        "version": 1,
+        "name": "Legacy16Step",
+        "params": {
+            "ms_steps_1": 6.0 / 14.0,
+            "ms_steps_2": 1.0,
+            "ms_sync_1": 1.0 / 3.0,
+            "ms_sync_2": 1.0
+        }
+    });
+    let patch: JishynPatch = serde_json::from_value(v1_json).expect("deserialize v1 patch");
+    let params = Arc::new(JishynPluginParams::default());
+    let bank = Arc::new(WavetableBank::new());
+    let rec = Arc::new(RecordingGuiContext::default());
+    let gui_ctx: Arc<dyn GuiContext> = rec.clone();
+    patch.apply(&params, &gui_ctx, &bank);
+
+    assert_eq!(rec.written_label(&params, "ms_steps_1"), "8");
+    assert_eq!(rec.written_label(&params, "ms_steps_2"), "16");
+    assert_eq!(rec.written_label(&params, "ms_sync_1"), "Straight");
+    assert_eq!(rec.written_label(&params, "ms_sync_2"), "Dotted");
+    assert_eq!(rec.written_label(&params, "ms_snum_1"), "1");
+    assert_eq!(rec.written_label(&params, "ms_sden_1"), "16");
+    assert!((rec.written_norm(&params, "ms_row_1") - 0.0).abs() < 1e-5);
+    assert!((rec.written_norm(&params, "ms_row_mode_1") - 0.0).abs() < 1e-5);
+}
+
+#[test]
+fn legacy_16_node_mseg_curve_deserializes_into_32_node_array() {
+    let legacy_16_json = serde_json::json!({
+        "nodes": vec![serde_json::json!({"time_x": 0.0, "level_y": 0.25, "tension": 0.0}); 16],
+        "num_nodes": 2
+    });
+    let decoded: jishyn_dsp::MsegCurve =
+        serde_json::from_value(legacy_16_json).expect("decode legacy 16-node MsegCurve");
+    assert_eq!(decoded.num_nodes, 2);
+    assert!((decoded.nodes[0].level_y - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn diffed_preset_apply_skips_unchanged_params_and_meets_latency_budget() {
+    let v2_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/current_v2.json");
+    let v1_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy_v1.json");
+    let v2_patch = JishynPatch::load_from_file(&v2_path).expect("load current_v2");
+    let v1_patch = JishynPatch::load_from_file(&v1_path).expect("load legacy_v1");
+
+    let params = Arc::new(JishynPluginParams::default());
+    let param_index = jishyn::presets::build_param_index(&params);
+    let total_params = param_index.len();
+    let rec = Arc::new(RecordingGuiContext::default());
+    let gui_ctx: Arc<dyn GuiContext> = rec.clone();
+    let bank = Arc::new(WavetableBank::new());
+
+    // Loading a preset with 3 active FX slots from INIT must write < 15% of total parameters.
+    v2_patch.apply_with_param_index(&params, &gui_ctx, &bank, &param_index, Some([None, None, None, None]));
+    let first_writes = rec.write_count();
+    assert!(
+        first_writes > 0 && first_writes * 100 < total_params * 15,
+        "Expected diffed apply to write < 15% of {total_params} params, wrote {first_writes}"
+    );
+
+    // Applying a patch whose values already match current params must emit 0 parameter writes.
+    let current_snapshot = JishynPatch::capture("Current", &params);
+    rec.reset_write_count();
+    current_snapshot.apply_with_param_index(
+        &params,
+        &gui_ctx,
+        &bank,
+        &param_index,
+        Some([None, None, None, None]),
+    );
+    assert_eq!(
+        rec.write_count(),
+        0,
+        "Applying identical patch must emit zero host param callbacks"
+    );
+
+    // init_patch must reset fx_rack_order to empty across all 3 buses.
+    jishyn::presets::init_patch_with_param_index(&params, &gui_ctx, &bank, &param_index);
+    let order = params.fx_rack_order.snapshot();
+    for bus in 0..jishyn_dsp::NUM_FX_BUSES {
+        assert!(
+            order.active_slots(bus).is_empty(),
+            "init_patch must clear fx_rack_order on bus {bus}"
+        );
+    }
+
+    // Native timing gate: 50 alternating preset loads well within 20 ms/load even in debug builds.
+    let start = std::time::Instant::now();
+    for i in 0..50 {
+        let patch = if i % 2 == 0 { &v2_patch } else { &v1_patch };
+        patch.apply_with_param_index(&params, &gui_ctx, &bank, &param_index, Some([None, None, None, None]));
+    }
+    let elapsed = start.elapsed();
+    let avg_ms = elapsed.as_secs_f64() * 1000.0 / 50.0;
+    assert!(
+        avg_ms < 20.0,
+        "Preset apply latency regression: avg {avg_ms:.2} ms/load (total {elapsed:?})"
+    );
+}
+
+#[test]
+fn delta_fx_provisioning_skips_off_slots_and_recovers_from_ring_overflow() {
+    let params = Arc::new(JishynPluginParams::default());
+    let swap_queue = jishyn_dsp::FxEngineSwapQueue::new(48_000.0);
+
+    // INIT -> INIT (all Off): zero commands pushed and no pending provision.
+    jishyn::presets::provision_changed_fx(&params, &swap_queue, [0; jishyn_dsp::NUM_FX_BUSES]);
+    assert!(!swap_queue.has_pending_provision());
+
+    // Flood the swap queue without draining (simulating rapid preset spam while audio is paused):
+    // 20 active slots * 4 stages * 30 loads = 2400 > 2048 ring capacity.
+    let mut heavy_params = JishynPluginParams::default();
+    let mut heavy_mask = 0u32;
+    for (slot_idx, slot) in heavy_params.fx_slots.iter_mut().enumerate().take(20) {
+        heavy_mask |= 1u32 << slot_idx;
+        slot.fx_type = nih_plug::prelude::EnumParam::new("FX Type", jishyn::FxTypeParam::Ott);
+    }
+    for _ in 0..30 {
+        jishyn::presets::provision_changed_fx(&heavy_params, &swap_queue, [heavy_mask, 0, 0]);
+    }
+    assert!(
+        swap_queue.has_pending_provision(),
+        "Overflowing cmd_ring must mark provision_mask so FxProvisionWorker heals slots"
+    );
+}
+
+fn write_f32_mono_wav(path: &Path, samples: &[f32]) {
+    let data_bytes = (samples.len() * 4) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&riff_size.to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes()); // PCM/IEEE chunk size
+    buf.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+    buf.extend_from_slice(&44100u32.to_le_bytes()); // sample rate
+    buf.extend_from_slice(&(44100u32 * 4).to_le_bytes()); // byte rate
+    buf.extend_from_slice(&4u16.to_le_bytes()); // block align
+    buf.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in samples {
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, buf).unwrap();
+}
+
+#[test]
+fn wavetable_cache_reuses_arc_and_oversized_wav_caps_at_max_frames() {
+    let dir = std::env::temp_dir().join(format!("jishyn_wt_cache_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Small single-cycle WAV for cache hit verification.
+    let small_path = dir.join("sine.wav");
+    let sine_samples: Vec<f32> = (0..jishyn_dsp::FRAME_LEN)
+        .map(|i| (std::f32::consts::TAU * i as f32 / jishyn_dsp::FRAME_LEN as f32).sin())
+        .collect();
+    write_f32_mono_wav(&small_path, &sine_samples);
+    let wt1 = jishyn::presets::load_wavetable_cached(&small_path).expect("first cached load");
+    let wt2 = jishyn::presets::load_wavetable_cached(&small_path).expect("second cached load");
+    assert!(
+        Arc::ptr_eq(&wt1, &wt2),
+        "Unchanged WAV file should return identical cached Arc<Wavetable>"
+    );
+
+    // Oversized WAV exceeding MAX_FRAMES should cap cleanly at MAX_FRAMES without reading excess.
+    let big_path = dir.join("oversized.wav");
+    let total_samples = (jishyn_dsp::MAX_FRAMES + 4) * jishyn_dsp::FRAME_LEN;
+    let big_samples: Vec<f32> = (0..total_samples)
+        .map(|i| (i % 64) as f32 / 64.0)
+        .collect();
+    write_f32_mono_wav(&big_path, &big_samples);
+    let big_wt = jishyn_dsp::Wavetable::load_from_wav(&big_path).expect("load oversized wav");
+    assert_eq!(big_wt.num_frames, jishyn_dsp::MAX_FRAMES);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oversized_patch_rejected_and_step_preset_skips_corrupt_and_duplicate_names() {
+    let dir = std::env::temp_dir().join(format!("jishyn_step_robust_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("A")).unwrap();
+    std::fs::create_dir_all(dir.join("B")).unwrap();
+
+    // 1. Oversized patch rejected before reading contents.
+    let huge_path = dir.join("huge.json");
+    let huge_file = std::fs::File::create(&huge_path).unwrap();
+    huge_file
+        .set_len(jishyn::presets::MAX_PATCH_FILE_BYTES + 1)
+        .unwrap();
+    drop(huge_file);
+    assert!(
+        JishynPatch::load_from_file(&huge_path).is_err(),
+        "Patch exceeding MAX_PATCH_FILE_BYTES must be rejected"
+    );
+    let _ = std::fs::remove_file(&huge_path);
+
+    // 2. Duplicate preset names in separate subfolders + corrupt middle file.
+    let p_a = dir.join("A/Reese.json");
+    let p_corrupt = dir.join("A/ZZZ_Corrupt.json");
+    let p_b = dir.join("B/Reese.json");
+    let mut patch_a = JishynPatch::default();
+    patch_a.name = "Reese A".to_string();
+    patch_a.save_to_file(&p_a).unwrap();
+    std::fs::write(&p_corrupt, "{ not valid json !!!").unwrap();
+    let mut patch_b = JishynPatch::default();
+    patch_b.name = "Reese B".to_string();
+    patch_b.save_to_file(&p_b).unwrap();
+
+    let tree = jishyn::presets::scan_preset_tree(dir.to_str());
+    let entries = jishyn::presets::flatten_directory_tree(&tree);
+    assert_eq!(entries.len(), 3);
+
+    // Stepping forward from A/Reese.json must skip A/ZZZ_Corrupt.json and land on B/Reese.json.
+    let (loaded, name, path) =
+        jishyn::presets::select_next_valid_preset(&entries, Some(&p_a), "Reese", 1)
+            .expect("should skip corrupt file");
+    assert_eq!(name, "Reese");
+    assert_eq!(path, p_b);
+    assert_eq!(loaded.name, "Reese B");
+
+    // Stepping forward from B/Reese.json (matching by exact path, not duplicate name) wraps to A/Reese.json.
+    let (loaded2, _, path2) =
+        jishyn::presets::select_next_valid_preset(&entries, Some(&p_b), "Reese", 1)
+            .expect("should wrap cleanly from B/Reese to A/Reese");
+    assert_eq!(path2, p_a);
+    assert_eq!(loaded2.name, "Reese A");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wavetable_v1_v2_basic_shapes_migrate_to_interp_while_v3_keeps_snapping() {
+    let params = Arc::new(JishynPluginParams::default());
+    let bank = Arc::new(WavetableBank::new());
+
+    // 1. v2 patch with enum_names["wt_select_1"] = "Basic Shapes" -> "Basic Shapes Interp"
+    //    and unrecognized enum_names["wt_select_2"] falling back to plain_params (0.0 -> "Basic Shapes Interp").
+    let rec_v2_names = Arc::new(RecordingGuiContext::default());
+    let gui_v2_names: Arc<dyn GuiContext> = rec_v2_names.clone();
+    let mut v2_names = JishynPatch::default();
+    v2_names.version = 2;
+    v2_names
+        .enum_names
+        .insert("wt_select_1".to_string(), "Basic Shapes".to_string());
+    v2_names
+        .enum_names
+        .insert("wt_select_2".to_string(), "Legacy Unknown".to_string());
+    v2_names.plain_params.insert("wt_select_2".to_string(), 0.0);
+    v2_names.apply(&params, &gui_v2_names, &bank);
+    assert_eq!(
+        rec_v2_names.written_label(&params, "wt_select_1"),
+        "Basic Shapes Interp"
+    );
+    assert_eq!(
+        rec_v2_names.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+
+    // 2. v2 patch with plain_params only (using non-default target oscillators):
+    //    0.0 -> Basic Shapes Interp, 1.0 -> Digital Formant, 4.0 -> Custom .WAV
+    let rec_v2_plain = Arc::new(RecordingGuiContext::default());
+    let gui_v2_plain: Arc<dyn GuiContext> = rec_v2_plain.clone();
+    let mut v2_plain = JishynPatch::default();
+    v2_plain.version = 2;
+    v2_plain.plain_params.insert("wt_select_2".to_string(), 0.0);
+    v2_plain.plain_params.insert("wt_select_1".to_string(), 1.0);
+    v2_plain.plain_params.insert("wt_select_3".to_string(), 4.0);
+    v2_plain.apply(&params, &gui_v2_plain, &bank);
+    assert_eq!(
+        rec_v2_plain.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+    assert_eq!(
+        rec_v2_plain.written_label(&params, "wt_select_1"),
+        "Digital Formant"
+    );
+    assert_eq!(
+        rec_v2_plain.written_label(&params, "wt_select_3"),
+        "Custom .WAV"
+    );
+
+    // 3. v1 patch with normalized params only (using non-default target oscillators):
+    //    0.0 -> Basic Shapes Interp, 0.25 -> Digital Formant, 1.0 -> Custom .WAV
+    let rec_v1 = Arc::new(RecordingGuiContext::default());
+    let gui_v1: Arc<dyn GuiContext> = rec_v1.clone();
+    let mut v1 = JishynPatch::default();
+    v1.version = 1;
+    v1.params.insert("wt_select_2".to_string(), 0.0);
+    v1.params.insert("wt_select_1".to_string(), 0.25);
+    v1.params.insert("wt_select_3".to_string(), 1.0);
+    v1.apply(&params, &gui_v1, &bank);
+    assert_eq!(
+        rec_v1.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+    assert_eq!(
+        rec_v1.written_label(&params, "wt_select_1"),
+        "Digital Formant"
+    );
+    assert_eq!(rec_v1.written_label(&params, "wt_select_3"), "Custom .WAV");
+
+    // 4. v3 patch keeps "Basic Shapes" (snapping) and "Basic Shapes Interp" distinct.
+    let rec_v3 = Arc::new(RecordingGuiContext::default());
+    let gui_v3: Arc<dyn GuiContext> = rec_v3.clone();
+    let mut v3 = JishynPatch::default();
+    v3.version = 3;
+    v3.enum_names
+        .insert("wt_select_1".to_string(), "Basic Shapes".to_string());
+    v3.enum_names
+        .insert("wt_select_2".to_string(), "Basic Shapes Interp".to_string());
+    v3.apply(&params, &gui_v3, &bank);
+    assert_eq!(rec_v3.written_label(&params, "wt_select_1"), "Basic Shapes");
+    assert_eq!(
+        rec_v3.written_label(&params, "wt_select_2"),
+        "Basic Shapes Interp"
+    );
+}
+
+#[test]
+fn v1_to_v3_osc_warp_migration_handles_swap_and_direct_modes() {
+    let params = Arc::new(JishynPluginParams::default());
+    let bank = Arc::new(WavetableBank::new());
+
+    // 1. Legacy PmThenWarp with both WARP and MOD active -> swaps WARP1=MOD, WARP2=WARP
+    //    and swaps Osc1Warp <-> Osc1ModDepth in ModMatrixState.
+    let rec_swap = Arc::new(RecordingGuiContext::default());
+    let gui_swap: Arc<dyn GuiContext> = rec_swap.clone();
+    let mut p_swap = JishynPatch::default();
+    p_swap.version = 3;
+    p_swap.enum_names.insert("warp_mode_1".into(), "B+".into());
+    p_swap.params.insert("warp_amt_1".into(), 0.75);
+    p_swap.enum_names.insert("mod_src_1".into(), "Osc 2".into());
+    p_swap.enum_names.insert("mod_type_1".into(), "PM".into());
+    p_swap.params.insert("mod_depth_1".into(), 0.40);
+    p_swap.enum_names.insert("mod_order_1".into(), "PM>W".into());
+    p_swap.mod_matrix.slots[0].enabled = true;
+    p_swap.mod_matrix.slots[0].source = ModMatrixSource::Env2;
+    p_swap.mod_matrix.slots[0].destination = ModDestination::Osc1Warp;
+    p_swap.mod_matrix.slots[0].depth = 0.5;
+    p_swap.mod_matrix.slots[1].enabled = true;
+    p_swap.mod_matrix.slots[1].source = ModMatrixSource::ModSeq1;
+    p_swap.mod_matrix.slots[1].destination = ModDestination::Osc1ModDepth;
+    p_swap.mod_matrix.slots[1].depth = 0.3;
+
+    p_swap.apply(&params, &gui_swap, &bank);
+    assert_eq!(rec_swap.written_label(&params, "warp_mode_1"), "FM 2");
+    assert!((rec_swap.written_norm(&params, "warp_amt_1") - 0.40).abs() < 1e-5);
+    assert_eq!(rec_swap.written_label(&params, "warp2_mode_1"), "B+");
+    assert!((rec_swap.written_norm(&params, "mod_depth_1") - 0.75).abs() < 1e-5);
+    let mm_swapped = params.mod_matrix.snapshot();
+    assert_eq!(mm_swapped.slots[0].destination, ModDestination::Osc1ModDepth);
+    assert_eq!(mm_swapped.slots[1].destination, ModDestination::Osc1Warp);
+
+    // 2. Legacy WarpThenPm with both active -> direct WARP1=WARP, WARP2=MOD (no swap).
+    let rec_direct = Arc::new(RecordingGuiContext::default());
+    let gui_direct: Arc<dyn GuiContext> = rec_direct.clone();
+    let mut p_direct = JishynPatch::default();
+    p_direct.version = 3;
+    p_direct.enum_names.insert("warp_mode_1".into(), "SP".into());
+    p_direct.params.insert("warp_amt_1".into(), 0.60);
+    p_direct.enum_names.insert("mod_src_1".into(), "Osc 3".into());
+    p_direct.enum_names.insert("mod_type_1".into(), "RM".into());
+    p_direct.params.insert("mod_depth_1".into(), 0.80);
+    p_direct.enum_names.insert("mod_order_1".into(), "W>FM".into());
+    p_direct.mod_matrix.slots[0].enabled = true;
+    p_direct.mod_matrix.slots[0].source = ModMatrixSource::Env2;
+    p_direct.mod_matrix.slots[0].destination = ModDestination::Osc1Warp;
+
+    p_direct.apply(&params, &gui_direct, &bank);
+    assert_eq!(rec_direct.written_label(&params, "warp_mode_1"), "SP");
+    assert!((rec_direct.written_norm(&params, "warp_amt_1") - 0.60).abs() < 1e-5);
+    assert_eq!(rec_direct.written_label(&params, "warp2_mode_1"), "RM 3");
+    assert!((rec_direct.written_norm(&params, "mod_depth_1") - 0.80).abs() < 1e-5);
+    assert_eq!(
+        params.mod_matrix.snapshot().slots[0].destination,
+        ModDestination::Osc1Warp
+    );
+
+    // 3. Only MOD active + v1 normalized warp_mode_2 (1/3 -> B-) + "None" -> "Off" alias.
+    let rec_single = Arc::new(RecordingGuiContext::default());
+    let gui_single: Arc<dyn GuiContext> = rec_single.clone();
+    let mut p_single = JishynPatch::default();
+    p_single.version = 1;
+    p_single.enum_names.insert("warp_mode_1".into(), "None".into());
+    p_single.params.insert("mod_src_1".into(), 1.0); // Osc 4 (4/4)
+    p_single.params.insert("mod_depth_1".into(), 0.55);
+    p_single.params.insert("warp_mode_2".into(), 1.0 / 3.0); // v1 B- (index 1 of 3 steps)
+    p_single.params.insert("warp_amt_2".into(), 0.35);
+
+    p_single.apply(&params, &gui_single, &bank);
+    assert_eq!(rec_single.written_label(&params, "warp_mode_1"), "Off");
+    assert_eq!(rec_single.written_label(&params, "warp2_mode_1"), "FM 4");
+    assert!((rec_single.written_norm(&params, "mod_depth_1") - 0.55).abs() < 1e-5);
+    assert_eq!(rec_single.written_label(&params, "warp_mode_2"), "B-");
+    assert!((rec_single.written_norm(&params, "warp_amt_2") - 0.35).abs() < 1e-5);
+    assert_eq!(rec_single.written_label(&params, "warp2_mode_2"), "Off");
+}

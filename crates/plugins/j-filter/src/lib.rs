@@ -1,13 +1,13 @@
 //! `j-filter`: Standalone zero-allocation 15-mode ZDF SVF + Comb + Scream Filter FX plugin
-//! (VST3 + CLAP), powered by `j-syn-dsp` (`FxFilterStereo`) and `j-syn-ui`.
+//! (VST3 + CLAP), powered by `jishyn-dsp` (`FxFilterStereo`) and `jishyn-ui`.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use j_syn_dsp::fx::FxFilterStereo;
-use j_syn_dsp::mod_matrix::FxScopeRing;
-use j_syn_dsp::{FxSlotParams, FxType, MAX_FX_STACK};
-use j_syn_ui::fx_units::{
+use jishyn_dsp::fx::FxFilterStereo;
+use jishyn_dsp::mod_matrix::FxScopeRing;
+use jishyn_dsp::{FxSlotParams, FxType, MAX_FX_STACK};
+use jishyn_ui::fx_units::{
     fx_slot_float_param, FilterModeParam, FxFilterSlopeParam,
 };
 use nih_plug::prelude::*;
@@ -228,7 +228,7 @@ mod tests {
             assert!(seen.insert(id.clone()), "Duplicate parameter ID: '{id}'");
         }
         assert_eq!(seen.len(), 9);
-        j_syn_ui::fx_units::assert_all_params_text_roundtrip(&params);
+        jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
     #[test]
@@ -245,8 +245,8 @@ mod tests {
             let (l, r, act) = plugin.dsp[0].process(
                 0.0,
                 0.0,
-                j_syn_dsp::FilterMode::Lp,
-                j_syn_dsp::FxFilterSlope::Db12,
+                jishyn_dsp::FilterMode::Lp,
+                jishyn_dsp::FxFilterSlope::Db12,
                 p,
                 eq[0],
             );

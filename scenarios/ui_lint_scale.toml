@@ -1,66 +1,66 @@
-name = "j_syn_ui_lint_scale"
+name = "jishyn_ui_lint_scale"
 description = "Verifies zero-token Tier 1 layout linting (assert_ui_lint_clean) at both 100% and 150% HiDPI scales."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn_100"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn_100"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn_100"
+instance_id = "jishyn_100"
 scale = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn_100"
+instance_id = "jishyn_100"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_window_size"
-instance_id = "jsyn_100"
+instance_id = "jishyn_100"
 width = 1568
 height = 882
 
 [[steps]]
 action = "assert_ui_lint_clean"
-instance_id = "jsyn_100"
+instance_id = "jishyn_100"
 fail_on_warnings = true
 
 [[steps]]
 action = "close_gui"
-instance_id = "jsyn_100"
+instance_id = "jishyn_100"
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn_150"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn_150"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn_150"
+instance_id = "jishyn_150"
 scale = 1.5
 
 [[steps]]
 action = "step"
-instance_id = "jsyn_150"
+instance_id = "jishyn_150"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_window_size"
-instance_id = "jsyn_150"
+instance_id = "jishyn_150"
 width = 2352
 height = 1323
 
 [[steps]]
 action = "assert_ui_lint_clean"
-instance_id = "jsyn_150"
+instance_id = "jishyn_150"
 fail_on_warnings = true
 
 [[steps]]
 action = "close_gui"
-instance_id = "jsyn_150"
+instance_id = "jishyn_150"

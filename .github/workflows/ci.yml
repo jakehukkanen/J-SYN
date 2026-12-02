@@ -47,7 +47,7 @@ jobs:
           if [[ "$HAS_SKIP_LABEL" == "true" ]]; then
             echo "Skipping heavy CI: PR carries 'skip-ci' label."
             SKIP="true"
-          elif echo "$COMMIT_MSG" | grep -qiE '\[skip-j-syn-ci\]|\[skip ci\]|\[ci skip\]'; then
+          elif echo "$COMMIT_MSG" | grep -qiE '\[skip-jishyn-ci\]|\[skip ci\]|\[ci skip\]'; then
             echo "Skipping heavy CI: commit/PR title requests skip."
             SKIP="true"
           fi
@@ -63,7 +63,7 @@ jobs:
                 echo "Skipping heavy CI: docs/instructions-only PR."
                 SKIP="true"
               fi
-              if echo "$CHANGED_FILES" | grep -qE '^(crates/plugins/|crates/j-syn-ui/src/fx_units/|crates/j-syn-dsp/src/fx/|\.github/workflows/ci\.yml$)'; then
+              if echo "$CHANGED_FILES" | grep -qE '^(crates/plugins/|crates/jishyn-ui/src/fx_units/|crates/jishyn-dsp/src/fx/|\.github/workflows/ci\.yml$)'; then
                 VALIDATE_STANDALONE="true"
               fi
               ADDED_RS="$(git diff --diff-filter=A --name-only "$BASE_SHA" "$HEAD_SHA" | grep -E '\.rs$' | tr '\n' ' ' || true)"
@@ -169,10 +169,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run audio-thread zero-allocation guard (assert_no_alloc)
-        run: cargo test --release -p j-syn-dsp --test rt_no_alloc
+        run: cargo test --release -p jishyn-dsp --test rt_no_alloc
 
       - name: Run exhaustive DSP torture & scenario smoke suite
-        run: cargo test --release -p j-syn-dsp --test smoke_ci
+        run: cargo test --release -p jishyn-dsp --test smoke_ci
 
   plugin-validation:
     name: Plugin Validation (CLAP & VST3)
@@ -223,79 +223,76 @@ jobs:
         id: tools-cache
         uses: actions/cache@v4
         with:
-          path: ~/.j-syn-ci-tools
-          key: j-syn-validators-ubuntu-22.04-v2
+          path: ~/.jishyn-ci-tools
+          key: jishyn-validators-ubuntu-22.04-v2
 
       - name: Install clap-validator and pluginval
         if: steps.tools-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p ~/.j-syn-ci-tools/clap-validator ~/.j-syn-ci-tools/pluginval
+          mkdir -p ~/.jishyn-ci-tools/clap-validator ~/.jishyn-ci-tools/pluginval
           CLAP_URL="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/free-audio/clap-validator/releases/latest \
             | python3 -c 'import json,sys; assets=json.load(sys.stdin)["assets"]; print(next(a["browser_download_url"] for a in assets if "ubuntu" in a["name"].lower() and a["name"].endswith(".zip")))')"
           curl -fsSL "$CLAP_URL" -o /tmp/clap-validator.zip
-          unzip -oq /tmp/clap-validator.zip -d ~/.j-syn-ci-tools/clap-validator
-          for tgz in ~/.j-syn-ci-tools/clap-validator/*.tar.gz; do
+          unzip -oq /tmp/clap-validator.zip -d ~/.jishyn-ci-tools/clap-validator
+          for tgz in ~/.jishyn-ci-tools/clap-validator/*.tar.gz; do
             if [[ -f "$tgz" ]]; then
-              tar -xzf "$tgz" -C ~/.j-syn-ci-tools/clap-validator
+              tar -xzf "$tgz" -C ~/.jishyn-ci-tools/clap-validator
             fi
           done
-          CLAP_BIN="$(find ~/.j-syn-ci-tools/clap-validator -type f -name 'clap-validator' | head -n1)"
+          CLAP_BIN="$(find ~/.jishyn-ci-tools/clap-validator -type f -name 'clap-validator' | head -n1)"
           if [[ -z "$CLAP_BIN" ]]; then
             echo "::error::Could not locate clap-validator binary after extraction:"
-            find ~/.j-syn-ci-tools/clap-validator -maxdepth 4
+            find ~/.jishyn-ci-tools/clap-validator -maxdepth 4
             exit 1
           fi
-          cp "$CLAP_BIN" ~/.j-syn-ci-tools/clap-validator-bin
-          chmod +x ~/.j-syn-ci-tools/clap-validator-bin
+          cp "$CLAP_BIN" ~/.jishyn-ci-tools/clap-validator-bin
+          chmod +x ~/.jishyn-ci-tools/clap-validator-bin
 
           curl -fsSL "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip" -o /tmp/pluginval.zip
-          unzip -oq /tmp/pluginval.zip -d ~/.j-syn-ci-tools/pluginval
-          PV_BIN="$(find ~/.j-syn-ci-tools/pluginval -type f -name 'pluginval' | head -n1)"
+          unzip -oq /tmp/pluginval.zip -d ~/.jishyn-ci-tools/pluginval
+          PV_BIN="$(find ~/.jishyn-ci-tools/pluginval -type f -name 'pluginval' | head -n1)"
           if [[ -z "$PV_BIN" ]]; then
             echo "::error::Could not locate pluginval binary after extraction:"
-            find ~/.j-syn-ci-tools/pluginval -maxdepth 4
+            find ~/.jishyn-ci-tools/pluginval -maxdepth 4
             exit 1
           fi
-          cp "$PV_BIN" ~/.j-syn-ci-tools/pluginval-bin
-          chmod +x ~/.j-syn-ci-tools/pluginval-bin
+          cp "$PV_BIN" ~/.jishyn-ci-tools/pluginval-bin
+          chmod +x ~/.jishyn-ci-tools/pluginval-bin
 
-      - name: Bundle J-SYN CLAP & VST3
-        run: cargo xtask bundle j-syn --release
+      - name: Bundle JISHYN CLAP & VST3
+        run: cargo xtask bundle jishyn --release
 
-      - name: Validate J-SYN.clap with clap-validator
+      - name: Validate JISHYN.clap with clap-validator
         # Upstream nih-plug (de42101) CLAP ext_state_load bugs:
         # 1. state-invalid-random: unchecked Vec::with_capacity(u64) OOM-aborts on random bytes.
         # 2. state-reproducibility-*: missing host_params.rescan(CLAP_PARAM_RESCAN_VALUES) on load (#279).
         # All other 32 clap-validator tests (audio, notes, params, fuzzing, transport) stay enforced.
         run: |
-          xvfb-run -a ~/.j-syn-ci-tools/clap-validator-bin validate \
+          xvfb-run -a ~/.jishyn-ci-tools/clap-validator-bin validate \
             --exclude '^state-invalid-random$' \
             --exclude '^state-reproducibility-' \
-            target/bundled/j-syn.clap
+            target/bundled/jishyn.clap
 
-      - name: Validate J-SYN.vst3 with pluginval (strictness 8, GUI enabled)
+      - name: Validate JISHYN.vst3 with pluginval (strictness 8, GUI enabled)
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" \
-            ~/.j-syn-ci-tools/pluginval-bin \
+            ~/.jishyn-ci-tools/pluginval-bin \
             --validate-in-process \
             --strictness-level 8 \
-            target/bundled/j-syn.vst3
+            target/bundled/jishyn.vst3
 
       - name: Bundle & validate standalone FX CLAP plugins (main / FX changes)
         if: needs.check-skip.outputs.validate_standalone == 'true'
         run: |
           cargo xtask bundle-all --release
           for clap in target/bundled/j-*.clap; do
-            if [[ "$clap" == "target/bundled/j-syn.clap" ]]; then
-              continue
-            fi
             echo "Validating $clap ..."
-            xvfb-run -a ~/.j-syn-ci-tools/clap-validator-bin validate \
+            xvfb-run -a ~/.jishyn-ci-tools/clap-validator-bin validate \
               --exclude '^state-invalid-random$' \
               --exclude '^state-reproducibility-' \
               "$clap"

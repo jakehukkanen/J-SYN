@@ -1,39 +1,39 @@
-name = "j_syn_mpe_pitch_bend_scope"
+name = "jishyn_mpe_pitch_bend_scope"
 description = "Verifies MPE per-voice pitch bend (+2 st on A4 -> ~493.88 Hz) and live GUI meter/scope animation."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn"
+instance_id = "jishyn"
 scale = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1079631590"
 normalized = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 80.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "before_note"
 
 [[steps]]
@@ -43,7 +43,7 @@ screenshot_id = "before_note"
 # MPE note A4 (440 Hz) + 2 semitones bend on Member Channel 2 -> ~493.88 Hz
 [[steps]]
 action = "send_mpe_note"
-instance_id = "jsyn"
+instance_id = "jishyn"
 channel = 2
 note = 69
 velocity = 0.9
@@ -54,7 +54,7 @@ pressure = 0.7
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 250.0
 fps = 60.0
 realtime_pacing = true
@@ -63,7 +63,7 @@ playing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false
 min_fundamental_hz = 485.0
@@ -71,7 +71,7 @@ max_fundamental_hz = 502.0
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "after_note"
 
 [[steps]]

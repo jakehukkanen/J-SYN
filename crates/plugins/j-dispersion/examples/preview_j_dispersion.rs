@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use j_dispersion::editor::{build_dispersion_ui, dispersion_window_size};
 use j_dispersion::JDispersionPlugin;
-use j_syn_dsp::mod_matrix::FX_SCOPE_LEN;
-use j_syn_ui::preview::render_ui_to_png;
-use j_syn_ui::theme;
-use j_syn_ui::NoopGuiContext;
+use jishyn_dsp::mod_matrix::FX_SCOPE_LEN;
+use jishyn_ui::preview::render_ui_to_png;
+use jishyn_ui::theme;
+use jishyn_ui::NoopGuiContext;
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);

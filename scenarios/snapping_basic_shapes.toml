@@ -1,19 +1,19 @@
-name = "j_syn_snapping_basic_shapes"
+name = "jishyn_snapping_basic_shapes"
 description = "Issue #53: Verifies Basic Shapes default, Basic Shapes Interp dropdown entry, snapping WT Pos sweeps with held MIDI note, and clean layout."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn"
+instance_id = "jishyn"
 scale = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
@@ -21,74 +21,74 @@ realtime_pacing = true
 # Verify OSC 1 defaults to Basic Shapes (index 0) and layout is clean
 [[steps]]
 action = "assert_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "872512720"
 expected = 0.0
 tolerance = 0.01
 
 [[steps]]
 action = "assert_ui_lint_clean"
-instance_id = "jsyn"
+instance_id = "jishyn"
 fail_on_warnings = true
 
 # Switch OSC 1 wavetable to Basic Shapes Interp (index 1 -> norm 0.2) and verify UI label
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "872512720"
 normalized = 0.2
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "872512720"
 expected = 1.0
 tolerance = 0.01
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:Basic Shapes Interp"
 expect_visible = true
 
 # Switch back to snapping Basic Shapes (index 0 -> norm 0.0)
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "872512720"
 normalized = 0.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "872512720"
 expected = 0.0
 tolerance = 0.01
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:Basic Shapes"
 expect_visible = true
 
 # Hold a MIDI note and drag WT Pos across the 4 snapped shapes, asserting clean non-silent audio
 [[steps]]
 action = "send_note"
-instance_id = "jsyn"
+instance_id = "jishyn"
 channel = 0
 note = 60
 velocity = 0.9
@@ -96,70 +96,70 @@ on = true
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 100.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false
 
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1786351908"
 normalized = 0.3
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 120.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false
 
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1786351908"
 normalized = 0.6
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 120.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false
 
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1786351908"
 normalized = 0.9
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 120.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false

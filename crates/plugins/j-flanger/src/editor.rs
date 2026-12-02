@@ -1,18 +1,18 @@
-//! Standalone `J-Flanger` Vizia editor built directly on `j-syn-ui` shared FX Unit views.
+//! Standalone `J-Flanger` Vizia editor built directly on `jishyn-ui` shared FX Unit views.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use j_syn_dsp::mod_matrix::{FxScopeRing, FX_SCOPE_LEN};
-use j_syn_dsp::FxType;
-use j_syn_ui::fx_units::{
+use jishyn_dsp::mod_matrix::{FxScopeRing, FX_SCOPE_LEN};
+use jishyn_dsp::FxType;
+use jishyn_ui::fx_units::{
     build_standalone_fx_shell, build_tabbed_fx_unit_body, create_standalone_fx_editor,
     standalone_default_state, EightKnobUnitParams, FxSubTabHost, StandaloneFxHeaderSpec,
     StandaloneFxUiData,
 };
-use j_syn_ui::scopes::FxSlotScopeSnapshot;
-use j_syn_ui::theme::ThemePalette;
-use j_syn_ui::tokens;
+use jishyn_ui::scopes::FxSlotScopeSnapshot;
+use jishyn_ui::theme::ThemePalette;
+use jishyn_ui::tokens;
 use nih_plug::prelude::{BoolParam, Editor, FloatParam, GuiContext};
 use nih_plug_vizia::vizia::prelude::*;
 use nih_plug_vizia::ViziaState;

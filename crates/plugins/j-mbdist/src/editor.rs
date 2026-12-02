@@ -1,18 +1,18 @@
-//! Standalone `J-MBDist` Vizia editor built directly on `j-syn-ui` primitives and shared `MB Dist` FX Unit view.
+//! Standalone `J-MBDist` Vizia editor built directly on `jishyn-ui` primitives and shared `MB Dist` FX Unit view.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-use j_syn_dsp::mod_matrix::{FxScopeRing, FX_SCOPE_LEN};
-use j_syn_dsp::FxType;
-use j_syn_ui::fx_units::{
+use jishyn_dsp::mod_matrix::{FxScopeRing, FX_SCOPE_LEN};
+use jishyn_dsp::FxType;
+use jishyn_ui::fx_units::{
     build_multiband_dist_fx_unit_body, build_standalone_fx_shell, create_standalone_fx_editor,
     standalone_default_state, DistortionModeParam, MultibandDistUnitParams, MultibandTabHost,
     StandaloneFxHeaderSpec, StandaloneFxUiData,
 };
-use j_syn_ui::scopes::{FxSlotScopeSnapshot, MbBandScopeSnapshot};
-use j_syn_ui::theme::ThemePalette;
-use j_syn_ui::tokens;
+use jishyn_ui::scopes::{FxSlotScopeSnapshot, MbBandScopeSnapshot};
+use jishyn_ui::theme::ThemePalette;
+use jishyn_ui::tokens;
 use nih_plug::prelude::{BoolParam, Editor, EnumParam, FloatParam, GuiContext};
 use nih_plug_vizia::vizia::prelude::*;
 use nih_plug_vizia::ViziaState;

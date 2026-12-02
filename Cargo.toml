@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/j-syn-dsp",
-    "crates/j-syn-ui",
-    "crates/j-syn",
+    "crates/jishyn-dsp",
+    "crates/jishyn-ui",
+    "crates/jishyn",
     "crates/plugins/j-chorus",
     "crates/plugins/j-clipper",
     "crates/plugins/j-delay",

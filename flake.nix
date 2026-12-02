@@ -1,5 +1,5 @@
 {
-  description = "J-SYN — Polyphonic wavetable synthesizer & standalone FX ecosystem";
+  description = "JISHYN — Polyphonic wavetable synthesizer & standalone FX ecosystem";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

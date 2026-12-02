@@ -11,10 +11,10 @@ crate-type = ["cdylib", "lib"]
 
 [features]
 default = []
-ui-inspector = ["j-syn-ui/ui-inspector"]
+ui-inspector = ["jishyn-ui/ui-inspector"]
 
 [dependencies]
-j-syn-dsp = { path = "../../j-syn-dsp" }
-j-syn-ui = { path = "../../j-syn-ui" }
+jishyn-dsp = { path = "../../jishyn-dsp" }
+jishyn-ui = { path = "../../jishyn-ui" }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs", "standalone"] }
 nih_plug_vizia = { git = "https://github.com/robbert-vdh/nih-plug.git" }

@@ -1,13 +1,13 @@
 //! `j-phaser`: Standalone zero-allocation 6-stage allpass Phaser FX plugin
-//! (VST3 + CLAP), powered by `j-syn-dsp` (`PhaserStereo`) and `j-syn-ui`.
+//! (VST3 + CLAP), powered by `jishyn-dsp` (`PhaserStereo`) and `jishyn-ui`.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use j_syn_dsp::fx::modulation::PhaserStereo;
-use j_syn_dsp::mod_matrix::FxScopeRing;
-use j_syn_dsp::{FxSlotParams, FxType, MAX_FX_STACK};
-use j_syn_ui::fx_units::fx_slot_float_param;
+use jishyn_dsp::fx::modulation::PhaserStereo;
+use jishyn_dsp::mod_matrix::FxScopeRing;
+use jishyn_dsp::{FxSlotParams, FxType, MAX_FX_STACK};
+use jishyn_ui::fx_units::fx_slot_float_param;
 use nih_plug::prelude::*;
 use nih_plug_vizia::ViziaState;
 
@@ -210,7 +210,7 @@ mod tests {
             assert!(seen.insert(id.clone()), "Duplicate parameter ID: '{id}'");
         }
         assert_eq!(seen.len(), 6);
-        j_syn_ui::fx_units::assert_all_params_text_roundtrip(&params);
+        jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
     #[test]
