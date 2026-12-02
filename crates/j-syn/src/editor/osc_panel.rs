@@ -42,6 +42,52 @@ pub(super) fn osc_enabled_fn(osc_idx: usize) -> fn(&JSynPluginParams) -> bool {
     }
 }
 
+const WARP_ITEMS: &[(&str, WarpModeParam)] = &[
+    ("Off", WarpModeParam::None),
+    ("B-", WarpModeParam::BendMinus),
+    ("B+", WarpModeParam::BendPlus),
+    ("SP", WarpModeParam::Spectrum),
+    ("FM 1", WarpModeParam::Fm1),
+    ("FM 2", WarpModeParam::Fm2),
+    ("FM 3", WarpModeParam::Fm3),
+    ("FM 4", WarpModeParam::Fm4),
+    ("RM 1", WarpModeParam::Rm1),
+    ("RM 2", WarpModeParam::Rm2),
+    ("RM 3", WarpModeParam::Rm3),
+    ("RM 4", WarpModeParam::Rm4),
+];
+
+const WARP_ROOT_ITEMS: &[(&str, WarpModeParam)] = &[("Off", WarpModeParam::None)];
+
+const WARP_CATEGORIES: &[EnumDropdownCategory<WarpModeParam>] = &[
+    EnumDropdownCategory {
+        name: "Warp",
+        items: &[
+            ("Bend-", WarpModeParam::BendMinus),
+            ("Bend+", WarpModeParam::BendPlus),
+            ("Spectrum", WarpModeParam::Spectrum),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "FM",
+        items: &[
+            ("FM 1", WarpModeParam::Fm1),
+            ("FM 2", WarpModeParam::Fm2),
+            ("FM 3", WarpModeParam::Fm3),
+            ("FM 4", WarpModeParam::Fm4),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "RM",
+        items: &[
+            ("RM 1", WarpModeParam::Rm1),
+            ("RM 2", WarpModeParam::Rm2),
+            ("RM 3", WarpModeParam::Rm3),
+            ("RM 4", WarpModeParam::Rm4),
+        ],
+    },
+];
+
 pub(super) fn build_osc_panel(
     cx: &mut Context,
     osc_idx: usize,
@@ -50,49 +96,6 @@ pub(super) fn build_osc_panel(
     gui_context: Arc<dyn GuiContext>,
     mod_ui: Arc<ModUiState>,
 ) {
-    const WARP_ITEMS: &[(&str, WarpModeParam)] = &[
-        ("Off", WarpModeParam::None),
-        ("B-", WarpModeParam::BendMinus),
-        ("B+", WarpModeParam::BendPlus),
-        ("SP", WarpModeParam::Spectrum),
-        ("FM 1", WarpModeParam::Fm1),
-        ("FM 2", WarpModeParam::Fm2),
-        ("FM 3", WarpModeParam::Fm3),
-        ("FM 4", WarpModeParam::Fm4),
-        ("RM 1", WarpModeParam::Rm1),
-        ("RM 2", WarpModeParam::Rm2),
-        ("RM 3", WarpModeParam::Rm3),
-        ("RM 4", WarpModeParam::Rm4),
-    ];
-    const WARP_ROOT_ITEMS: &[(&str, WarpModeParam)] = &[("Off", WarpModeParam::None)];
-    const WARP_CATEGORIES: &[EnumDropdownCategory<WarpModeParam>] = &[
-        EnumDropdownCategory {
-            name: "Warp",
-            items: &[
-                ("Bend-", WarpModeParam::BendMinus),
-                ("Bend+", WarpModeParam::BendPlus),
-                ("Spectrum", WarpModeParam::Spectrum),
-            ],
-        },
-        EnumDropdownCategory {
-            name: "FM",
-            items: &[
-                ("FM 1", WarpModeParam::Fm1),
-                ("FM 2", WarpModeParam::Fm2),
-                ("FM 3", WarpModeParam::Fm3),
-                ("FM 4", WarpModeParam::Fm4),
-            ],
-        },
-        EnumDropdownCategory {
-            name: "RM",
-            items: &[
-                ("RM 1", WarpModeParam::Rm1),
-                ("RM 2", WarpModeParam::Rm2),
-                ("RM 3", WarpModeParam::Rm3),
-                ("RM 4", WarpModeParam::Rm4),
-            ],
-        },
-    ];
 
     let osc_label = match osc_idx {
         0 => "OSC 1",
@@ -430,4 +433,23 @@ pub(super) fn build_osc_panel(
     .row_between(Pixels(tokens::SPACE_XS))
     .width(Stretch(1.0))
     .height(Stretch(1.0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warp_dropdown_categories_match_warp_items_exactly() {
+        let mut flat: Vec<WarpModeParam> = WARP_ITEMS.iter().map(|&(_, v)| v).collect();
+        let mut categorized: Vec<WarpModeParam> =
+            WARP_ROOT_ITEMS.iter().map(|&(_, v)| v).collect();
+        for cat in WARP_CATEGORIES {
+            categorized.extend(cat.items.iter().map(|&(_, v)| v));
+        }
+        assert_eq!(flat.len(), categorized.len());
+        flat.sort_by_key(|v| *v as usize);
+        categorized.sort_by_key(|v| *v as usize);
+        assert_eq!(flat, categorized);
+    }
 }
