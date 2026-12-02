@@ -1,4 +1,4 @@
-name = "j_syn_pr43_standalone_scale_sync"
+name = "jishyn_pr43_standalone_scale_sync"
 description = "PR #43 Check C: Standalone FX j-ott honors standalone-fx.json ui_scale=150 via deferred SyncInitialScale resize."
 
 [[steps]]

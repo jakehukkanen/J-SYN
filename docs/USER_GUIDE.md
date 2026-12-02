@@ -1,6 +1,6 @@
-# J-SYN User Guide
+# JISHYN User Guide
 
-Welcome to **J-SYN**, a 64-voice polyphonic wavetable synthesizer VST3 and CLAP plugin featuring a unified `1568 × 882` (`16:9`) 3-Wing workspace (`Left Wing`: Oscillators & Noise, `Center Wing`: Dual Filters, Center Modulation Stage, Insert Shapers & Permanent `2×4` Macro/Source Dock, `Right Wing`: 3-Lane Scrollable Master FX Rack).
+Welcome to **JISHYN**, a 64-voice polyphonic wavetable synthesizer VST3 and CLAP plugin featuring a unified `1568 × 882` (`16:9`) 3-Wing workspace (`Left Wing`: Oscillators & Noise, `Center Wing`: Dual Filters, Center Modulation Stage, Insert Shapers & Permanent `2×4` Macro/Source Dock, `Right Wing`: 3-Lane Scrollable Master FX Rack).
 
 ---
 
@@ -88,9 +88,9 @@ Welcome to **J-SYN**, a 64-voice polyphonic wavetable synthesizer VST3 and CLAP 
 
 ## 6. Settings & Configuration Persistence
 - Preferences (`presets_dir`, `wavetables_dir`, `theme`, `ui_scale`) are saved automatically to:
-  - **macOS:** `~/Library/Application Support/j-syn/config.json`
-  - **Windows:** `%APPDATA%\j-syn\config.json`
-  - **Linux:** `~/.config/j-syn/config.json`
+  - **macOS:** `~/Library/Application Support/jishyn/config.json`
+  - **Windows:** `%APPDATA%\jishyn\config.json`
+  - **Linux:** `~/.config/jishyn/config.json`
 - Custom `.json` themes placed in `<config_dir>/themes/` are scanned on startup and via `Rescan` in the Settings view.
 - **Experimental (`MODSEQ SWING`):** Disabled by default for straight step modulation. When enabled in Settings, applies alternating step-phase tension warping (`-0.4 / 0.0 / ...`) to `MODSEQ` sequences and preserves per-step tension when stamping.
 

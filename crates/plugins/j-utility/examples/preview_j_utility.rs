@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use j_syn_dsp::mod_matrix::FX_SCOPE_LEN;
-use j_syn_ui::preview::render_ui_to_png;
-use j_syn_ui::theme;
-use j_syn_ui::NoopGuiContext;
+use jishyn_dsp::mod_matrix::FX_SCOPE_LEN;
+use jishyn_ui::preview::render_ui_to_png;
+use jishyn_ui::theme;
+use jishyn_ui::NoopGuiContext;
 use j_utility::editor::{build_utility_ui, utility_window_size};
 use j_utility::JUtilityPlugin;
 

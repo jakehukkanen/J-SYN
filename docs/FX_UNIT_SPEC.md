@@ -1,13 +1,13 @@
-# J-SYN FX Unit & Standalone Plugin Blueprint
+# JISHYN FX Unit & Standalone Plugin Blueprint
 
-Reference checklist for extracting or redesigning any `J-SYN` FX Unit in `crates/j-syn-ui/src/fx_units/<fx>.rs` and `crates/plugins/j-<fx>/`.
+Reference checklist for extracting or redesigning any `JISHYN` FX Unit in `crates/jishyn-ui/src/fx_units/<fx>.rs` and `crates/plugins/j-<fx>/`.
 
 ---
 
-## 1. Dimensions & Design Tokens (`crates/j-syn-ui/src/tokens.rs`)
+## 1. Dimensions & Design Tokens (`crates/jishyn-ui/src/tokens.rs`)
 - **Card Width:** `FX_UNIT_W = 200.0 px` (`188.0 px` inner width after `CARD_PAD = 6.0` on left/right).
 - **Standalone Window Width:** `standalone_fx_card_width(fx_type) + STANDALONE_FX_PAD * 2.0` = **`224 px`** (`200 + 24`).
-- **Card Header (`J-SYN` & Standalone):**
+- **Card Header (`JISHYN` & Standalone):**
   - `FX_UNIT_HEADER_H = 20.0 px` (matches `CONTROL_H` so dropdown labels never clip).
   - `FX_UNIT_ARROW_H = 18.0 px` (`LedToggleSwitch` and `ArrowButton`s centered with `.top(Stretch(1.0)).bottom(Stretch(1.0))`).
 - **Standalone Header Bar (`224 px` window, `6 px` horizontal padding):**
@@ -51,24 +51,24 @@ Reference checklist for extracting or redesigning any `J-SYN` FX Unit in `crates
 ---
 
 ## 5. Modulation Wiring
-- **All continuous knobs across all tabs must be modulatable** in `J-SYN` via `ModDestination::fx_bus_slot_param(bus_idx, slot_idx, 0..16)`.
+- **All continuous knobs across all tabs must be modulatable** in `JISHYN` via `ModDestination::fx_bus_slot_param(bus_idx, slot_idx, 0..16)`.
 - `RotaryKnob::drop` automatically calls `ModUiHost::unregister_drop_rect` on unmount so tab/sub-tab switches never leave stale drop rects.
-- Ensure `slot_scope_snapshot` in `crates/j-syn-ui/src/scopes/fx_scopes/` and `FxBusState::process` in `j-syn-dsp/src/fx/mod.rs` both apply modulation offsets for all active tab parameters.
+- Ensure `slot_scope_snapshot` in `crates/jishyn-ui/src/scopes/fx_scopes/` and `FxBusState::process` in `jishyn-dsp/src/fx/mod.rs` both apply modulation offsets for all active tab parameters.
 
 ---
 
-## 6. Shared `nih_plug::Enum` Parameters (`crates/j-syn-ui/src/fx_units/params.rs`)
-- `j-syn-dsp` intentionally has **zero `nih_plug` dependency**, while `j-syn-ui` depends on `nih_plug` and is shared by both `crates/j-syn/` and `crates/plugins/j-*/`.
-- Consolidate all shared `nih_plug::Enum` parameter types, DSP `From` conversions, and dropdown item tables (`DistortionModeParam`, `DiopserStagesParam`, `FilterModeParam`, `FxFilterSlopeParam`) in `crates/j-syn-ui/src/fx_units/params.rs` (re-exported via `j_syn_ui::fx_units::*`).
-- `crates/j-syn/src/params/` re-exports these enums verbatim so `J-SYN` presets remain 100% binary/JSON compatible while sharing a single source of truth with standalone FX plugins.
+## 6. Shared `nih_plug::Enum` Parameters (`crates/jishyn-ui/src/fx_units/params.rs`)
+- `jishyn-dsp` intentionally has **zero `nih_plug` dependency**, while `jishyn-ui` depends on `nih_plug` and is shared by both `crates/jishyn/` and `crates/plugins/j-*/`.
+- Consolidate all shared `nih_plug::Enum` parameter types, DSP `From` conversions, and dropdown item tables (`DistortionModeParam`, `DiopserStagesParam`, `FilterModeParam`, `FxFilterSlopeParam`) in `crates/jishyn-ui/src/fx_units/params.rs` (re-exported via `jishyn_ui::fx_units::*`).
+- `crates/jishyn/src/params/` re-exports these enums verbatim so `JISHYN` presets remain 100% binary/JSON compatible while sharing a single source of truth with standalone FX plugins.
 
 ---
 
 ## 7. Verification Gate
 1. **Visual Verification (zero clipping, alignment, constant tab height):**
-   - **Linux/NixOS (Podman `pluginchamber`):** Bundle in the Ubuntu 22.04 container (`./scripts/dev-container.sh bundle --all`) and capture/inspect screenshots via `./scripts/dev-container.sh chamber-run` or `chamber-mcp` loading `/j-syn-target/bundled/j-<fx>.clap` and `/j-syn-target/bundled/j-syn.clap`.
+   - **Linux/NixOS (Podman `pluginchamber`):** Bundle in the Ubuntu 22.04 container (`./scripts/dev-container.sh bundle --all`) and capture/inspect screenshots via `./scripts/dev-container.sh chamber-run` or `chamber-mcp` loading `/jishyn-target/bundled/j-<fx>.clap` and `/jishyn-target/bundled/jishyn.clap`.
    - **macOS (CGL headless preview — `preview.rs` is macOS-only):**
      - `cargo run --offline -p j-<fx> --example preview_j_<fx> -- --out target/previews/j-<fx>-100.png`
-     - `cargo run --offline -p j-syn --example preview_j_syn -- --out target/previews/j-syn-<fx>-100.png`
+     - `cargo run --offline -p jishyn --example preview_jishyn -- --out target/previews/jishyn-<fx>-100.png`
 2. `./scripts/dev-container.sh check` (Linux/NixOS) or `cargo test --offline --workspace` (macOS), zero project warnings.
 3. `./scripts/dev-container.sh bundle --all` (Linux/NixOS) or `cargo xtask bundle-all --release --offline` (macOS), zero project warnings.

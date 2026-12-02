@@ -1,0 +1,25 @@
+[package]
+name = "jishyn-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shared Vizia / femtovg UI kit, design tokens, themes, scopes, and FX Unit views for JISHYN plugins"
+
+[features]
+default = []
+ui-inspector = ["dep:pluginchamber-inspector-protocol"]
+
+[dependencies]
+jishyn-dsp = { path = "../jishyn-dsp" }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+nih_plug_vizia = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+pluginchamber-inspector-protocol = { git = "https://github.com/jakehukkanen/pluginchamber.git", optional = true }
+glow = "0.12"
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cgl = "0.3"
+objc = "0.2"

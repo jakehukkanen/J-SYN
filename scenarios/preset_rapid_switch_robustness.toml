@@ -1,19 +1,19 @@
-name = "j_syn_preset_rapid_switch_robustness"
+name = "jishyn_preset_rapid_switch_robustness"
 description = "Issue #51: Rapid preset stepping (including heavy multi-bus FX + custom wavetable + corrupt file skip + INIT) while MIDI notes and audio are running produces finite audio, clean reset, and clean layout."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn"
+instance_id = "jishyn"
 scale = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 1200.0
 fps = 60.0
 realtime_pacing = true
@@ -21,7 +21,7 @@ realtime_pacing = true
 # Trigger sustained MIDI note while rapidly stepping presets
 [[steps]]
 action = "send_note"
-instance_id = "jsyn"
+instance_id = "jishyn"
 channel = 0
 note = 60
 velocity = 0.9
@@ -29,79 +29,79 @@ on = true
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 150.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false
 
 # Rapidly step forward across presets (must skip Corrupt Preset.json and load Heavy Rack Preset + Test Preset)
 [[steps]]
 action = "ui_click"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "id:preset_next_btn"
 button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 200.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:Heavy Rack Preset[0]"
 expect_visible = true
 
 [[steps]]
 action = "ui_click"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "id:preset_next_btn"
 button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 150.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:Test Preset[0]"
 expect_visible = true
 
 [[steps]]
 action = "ui_click"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "id:preset_prev_btn"
 button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 200.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:Heavy Rack Preset[0]"
 expect_visible = true
 
 # Clean reset silenced old held voice; trigger fresh note on active preset and verify finite audible output
 [[steps]]
 action = "send_note"
-instance_id = "jsyn"
+instance_id = "jishyn"
 channel = 0
 note = 64
 velocity = 0.85
@@ -109,40 +109,40 @@ on = true
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 200.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_audio"
-instance_id = "jsyn"
+instance_id = "jishyn"
 expect_finite = true
 expect_silent = false
 
 # Reset to INIT while note is playing and verify clean reset + clean layout
 [[steps]]
 action = "ui_click"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "id:preset_init_btn"
 button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 250.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:INIT[0]"
 expect_visible = true
 
 [[steps]]
 action = "send_note"
-instance_id = "jsyn"
+instance_id = "jishyn"
 channel = 0
 note = 60
 velocity = 0.0
@@ -150,7 +150,7 @@ on = false
 
 [[steps]]
 action = "send_note"
-instance_id = "jsyn"
+instance_id = "jishyn"
 channel = 0
 note = 64
 velocity = 0.0
@@ -158,5 +158,5 @@ on = false
 
 [[steps]]
 action = "assert_ui_lint_clean"
-instance_id = "jsyn"
+instance_id = "jishyn"
 fail_on_warnings = true

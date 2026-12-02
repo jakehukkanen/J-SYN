@@ -1,16 +1,16 @@
 //! `j-mbdist`: Standalone zero-allocation 3-band phase-aligned `LR4` Multiband Distortion FX plugin
-//! (VST3 + CLAP), powered by `j-syn-dsp` (`MultiBandDistStereo`) and `j-syn-ui` (shared `MB Dist` FX Unit view).
+//! (VST3 + CLAP), powered by `jishyn-dsp` (`MultiBandDistStereo`) and `jishyn-ui` (shared `MB Dist` FX Unit view).
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use j_syn_dsp::fx::multiband_dist::MultiBandDistStereo;
-use j_syn_dsp::mod_matrix::FxScopeRing;
-use j_syn_dsp::{
+use jishyn_dsp::fx::multiband_dist::MultiBandDistStereo;
+use jishyn_dsp::mod_matrix::FxScopeRing;
+use jishyn_dsp::{
     FxType, MbDistBandParams, MAX_FX_STACK, MB_BAND_LEVEL_DEFAULT_NORM, MB_XOVER_HIGH_DEFAULT_NORM,
     MB_XOVER_LOW_DEFAULT_NORM,
 };
-use j_syn_ui::fx_units::{fx_slot_float_param, DistortionModeParam};
+use jishyn_ui::fx_units::{fx_slot_float_param, DistortionModeParam};
 use nih_plug::prelude::*;
 use nih_plug_vizia::ViziaState;
 
@@ -340,7 +340,7 @@ mod tests {
         }
         // 6 top-level + 3 * 7 per-band = 27 parameters
         assert_eq!(seen.len(), 27);
-        j_syn_ui::fx_units::assert_all_params_text_roundtrip(&params);
+        jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
     #[test]
@@ -373,9 +373,9 @@ mod tests {
 
         // Verify window sizing stays aligned with FxType::MultibandDist design token
         let (w, h) = editor::mbdist_window_size();
-        assert!(w >= j_syn_ui::tokens::FX_UNIT_W as u32);
+        assert!(w >= jishyn_ui::tokens::FX_UNIT_W as u32);
         assert!(
-            h > j_syn_ui::tokens::fx_unit_scope_height(j_syn_dsp::FxType::MultibandDist) as u32
+            h > jishyn_ui::tokens::fx_unit_scope_height(jishyn_dsp::FxType::MultibandDist) as u32
         );
     }
 }

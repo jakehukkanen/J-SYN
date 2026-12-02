@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use j_syn_dsp::mod_matrix::FX_SCOPE_LEN;
-use j_syn_ui::preview::render_ui_to_png;
-use j_syn_ui::theme;
-use j_syn_ui::NoopGuiContext;
+use jishyn_dsp::mod_matrix::FX_SCOPE_LEN;
+use jishyn_ui::preview::render_ui_to_png;
+use jishyn_ui::theme;
+use jishyn_ui::NoopGuiContext;
 use j_tuberes::editor::{build_tube_res_ui, tube_res_window_size};
 use j_tuberes::JTubeResPlugin;
 

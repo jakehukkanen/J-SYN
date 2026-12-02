@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs all J-SYN pluginchamber scenarios against BOTH .clap and .vst3 builds
-# using an isolated temporary HOME so user configs under ~/.config/j-syn/ are untouched.
+# Runs all JISHYN pluginchamber scenarios against BOTH .clap and .vst3 builds
+# using an isolated temporary HOME so user configs under ~/.config/jishyn/ are untouched.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +24,7 @@ trap 'rm -rf "${TMP_ROOT}"' EXIT
 TMP_HOME="${TMP_ROOT}/home"
 WT_DIR="${TMP_ROOT}/wavetables"
 PRESETS_DIR="${TMP_ROOT}/presets"
-mkdir -p "${TMP_HOME}/.config/j-syn" "${WT_DIR}" "${PRESETS_DIR}"
+mkdir -p "${TMP_HOME}/.config/jishyn" "${WT_DIR}" "${PRESETS_DIR}"
 
 cat > "${PRESETS_DIR}/Test Preset.json" <<'JSON'
 {
@@ -67,7 +67,7 @@ with wave.open(sys.argv[1], "wb") as wf:
     wf.writeframes(struct.pack(f"<{n}h", *samples))
 PY
 
-cat > "${TMP_HOME}/.config/j-syn/config.json" <<JSON
+cat > "${TMP_HOME}/.config/jishyn/config.json" <<JSON
 {
   "presets_dir": "${PRESETS_DIR}",
   "wavetables_dir": "${WT_DIR}",
@@ -77,7 +77,7 @@ cat > "${TMP_HOME}/.config/j-syn/config.json" <<JSON
 }
 JSON
 
-cat > "${TMP_HOME}/.config/j-syn/standalone-fx.json" <<'JSON'
+cat > "${TMP_HOME}/.config/jishyn/standalone-fx.json" <<'JSON'
 {
   "theme": "Studio Amber",
   "ui_scale": 150
@@ -88,17 +88,17 @@ cd "${REPO_ROOT}"
 
 for fmt in clap vst3; do
     fmt_upper="$(printf '%s' "${fmt}" | tr '[:lower:]' '[:upper:]')"
-    echo "=== Running J-SYN pluginchamber scenarios (${fmt_upper}) ==="
+    echo "=== Running JISHYN pluginchamber scenarios (${fmt_upper}) ==="
     for scen in "${SCENARIOS[@]}"; do
         if [[ "${fmt}" == "clap" ]]; then
             target_scen="${scen}"
         else
             target_scen="${TMP_ROOT}/$(basename "${scen}" .toml)_vst3.toml"
-            sed -e 's/j-syn\.clap/j-syn.vst3/g' -e 's/j-ott\.clap/j-ott.vst3/g' "${scen}" > "${target_scen}"
+            sed -e 's/jishyn\.clap/jishyn.vst3/g' -e 's/j-ott\.clap/j-ott.vst3/g' "${scen}" > "${target_scen}"
         fi
         echo "--> [${fmt}] ${scen}"
         HOME="${TMP_HOME}" "${PLUGINCHAMBER_BIN}" run "${target_scen}"
     done
 done
 
-echo "All J-SYN CLAP and VST3 scenarios passed!"
+echo "All JISHYN CLAP and VST3 scenarios passed!"

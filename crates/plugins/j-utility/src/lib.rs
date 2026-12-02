@@ -1,13 +1,13 @@
 //! `j-utility`: Standalone zero-allocation stereo Utility FX plugin (VST3 + CLAP)
-//! powered by `j-syn-dsp` (`UtilityStereo`) and `j-syn-ui` (shared `Utility` FX Unit view).
+//! powered by `jishyn-dsp` (`UtilityStereo`) and `jishyn-ui` (shared `Utility` FX Unit view).
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use j_syn_dsp::fx::utility::UtilityStereo;
-use j_syn_dsp::mod_matrix::FxScopeRing;
-use j_syn_dsp::{FxType, MAX_FX_STACK, UTILITY_WIDTH_DEFAULT_NORM};
-use j_syn_ui::fx_units::fx_slot_float_param;
+use jishyn_dsp::fx::utility::UtilityStereo;
+use jishyn_dsp::mod_matrix::FxScopeRing;
+use jishyn_dsp::{FxType, MAX_FX_STACK, UTILITY_WIDTH_DEFAULT_NORM};
+use jishyn_ui::fx_units::fx_slot_float_param;
 use nih_plug::prelude::*;
 use nih_plug_vizia::ViziaState;
 
@@ -232,7 +232,7 @@ mod tests {
             );
         }
         assert!(seen.len() >= 8);
-        j_syn_ui::fx_units::assert_all_params_text_roundtrip(&params);
+        jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
     #[test]
@@ -259,7 +259,7 @@ mod tests {
 
         // Verify window sizing stays aligned with FxType::Utility design token
         let (w, h) = editor::utility_window_size();
-        assert!(w >= j_syn_ui::tokens::FX_UNIT_W as u32);
-        assert!(h > j_syn_ui::tokens::fx_unit_scope_height(j_syn_dsp::FxType::Utility) as u32);
+        assert!(w >= jishyn_ui::tokens::FX_UNIT_W as u32);
+        assert!(h > jishyn_ui::tokens::fx_unit_scope_height(jishyn_dsp::FxType::Utility) as u32);
     }
 }

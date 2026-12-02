@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single entrypoint for Ubuntu 22.04 Podman-backed J-SYN builds, tests, bundling,
+# Single entrypoint for Ubuntu 22.04 Podman-backed JISHYN builds, tests, bundling,
 # and isolated parallel-safe pluginchamber CLI/MCP test runs.
 set -euo pipefail
 
@@ -16,10 +16,10 @@ else
     exit 1
 fi
 
-JSYN_IMAGE="${JSYN_IMAGE:-localhost/j-syn-dev:latest}"
-JSYN_TARGET_VOL="${JSYN_TARGET_VOL:-jsyn-linux-target-2204}"
+JISHYN_IMAGE="${JISHYN_IMAGE:-localhost/jishyn-dev:latest}"
+JISHYN_TARGET_VOL="${JISHYN_TARGET_VOL:-jishyn-linux-target-2204}"
 CARGO_REGISTRY_VOL="${CARGO_REGISTRY_VOL:-pluginchamber-cargo-registry}"
-CARGO_GIT_VOL="${CARGO_GIT_VOL:-jsyn-cargo-git}"
+CARGO_GIT_VOL="${CARGO_GIT_VOL:-jishyn-cargo-git}"
 
 PLUGINCHAMBER_DIR="${PLUGINCHAMBER_DIR:-${HOME}/Projects/pluginchamber}"
 PLUGINCHAMBER_IMAGE="${PLUGINCHAMBER_IMAGE:-localhost/pluginchamber-dev:latest}"
@@ -30,13 +30,13 @@ usage() {
     cat >&2 <<'EOF'
 Usage: ./scripts/dev-container.sh <command> [args...]
 
-Build & test J-SYN inside Ubuntu 22.04 Podman container (j-syn-dev):
-  build-image               Build the Ubuntu 22.04 J-SYN build image (docker/Containerfile)
+Build & test JISHYN inside Ubuntu 22.04 Podman container (jishyn-dev):
+  build-image               Build the Ubuntu 22.04 JISHYN build image (docker/Containerfile)
   check                     Run workspace clippy (zero warnings) and cargo test --workspace
   dsp-smoke                 Run release rt_no_alloc and smoke_ci DSP suites
-  bundle [pkg|--all]        Bundle release VST3/CLAP (default: j-syn; --all for all plugins)
-  exec <cmd...>             Run an arbitrary command inside j-syn-dev
-  shell                     Open an interactive bash shell inside j-syn-dev
+  bundle [pkg|--all]        Bundle release VST3/CLAP (default: jishyn; --all for all plugins)
+  exec <cmd...>             Run an arbitrary command inside jishyn-dev
+  shell                     Open an interactive bash shell inside jishyn-dev
 
 Run isolated, parallel-safe pluginchamber tests (pluginchamber-dev + Xvfb):
   chamber-run <args...>     Run `pluginchamber run <args...>` in an isolated Podman container
@@ -46,19 +46,19 @@ Run isolated, parallel-safe pluginchamber tests (pluginchamber-dev + Xvfb):
 Inside pluginchamber containers:
   /workspace          -> pluginchamber repo (read-only)
   /workspace/target   -> pluginchamber-cargo-target-2204 volume (read-only)
-  /j-syn              -> J-SYN repo (read-write for scenario outputs/screenshots)
-  /j-syn-target       -> jsyn-linux-target-2204 volume (read-only; bundles in /j-syn-target/bundled/)
+  /jishyn             -> JISHYN repo (read-write for scenario outputs/screenshots)
+  /jishyn-target      -> jishyn-linux-target-2204 volume (read-only; bundles in /jishyn-target/bundled/)
 EOF
     exit 2
 }
 
-run_jsyn() {
+run_jishyn() {
     exec "${ENGINE}" run --rm \
         -v "${REPO_ROOT}:/workspace" \
-        -v "${JSYN_TARGET_VOL}:/workspace/target" \
+        -v "${JISHYN_TARGET_VOL}:/workspace/target" \
         -v "${CARGO_REGISTRY_VOL}:/usr/local/cargo/registry" \
         -v "${CARGO_GIT_VOL}:/usr/local/cargo/git" \
-        "${JSYN_IMAGE}" "$@"
+        "${JISHYN_IMAGE}" "$@"
 }
 
 ensure_pluginchamber_dir() {
@@ -79,8 +79,8 @@ run_chamber() {
         -e "PLUGINCHAMBER_BIN=${PLUGINCHAMBER_BIN}" \
         -v "${PLUGINCHAMBER_DIR}:/workspace:ro" \
         -v "${PLUGINCHAMBER_TARGET_VOL}:/workspace/target:ro" \
-        -v "${REPO_ROOT}:/j-syn" \
-        -v "${JSYN_TARGET_VOL}:/j-syn-target:ro" \
+        -v "${REPO_ROOT}:/jishyn" \
+        -v "${JISHYN_TARGET_VOL}:/jishyn-target:ro" \
         "${PLUGINCHAMBER_IMAGE}" bash -c '
             bin="${PLUGINCHAMBER_BIN:-}"
             if [[ -z "${bin}" ]]; then
@@ -102,10 +102,10 @@ shift || true
 
 case "${cmd}" in
     build-image)
-        exec "${ENGINE}" build -t "${JSYN_IMAGE}" -f "${REPO_ROOT}/docker/Containerfile" "${REPO_ROOT}"
+        exec "${ENGINE}" build -t "${JISHYN_IMAGE}" -f "${REPO_ROOT}/docker/Containerfile" "${REPO_ROOT}"
         ;;
     check)
-        run_jsyn bash -lc '
+        run_jishyn bash -lc '
             set -euo pipefail
             cargo clippy --workspace --all-targets -- \
                 -D warnings \
@@ -121,34 +121,34 @@ case "${cmd}" in
         '
         ;;
     dsp-smoke)
-        run_jsyn bash -lc '
+        run_jishyn bash -lc '
             set -euo pipefail
-            cargo test --release -p j-syn-dsp --test rt_no_alloc
-            cargo test --release -p j-syn-dsp --test smoke_ci
+            cargo test --release -p jishyn-dsp --test rt_no_alloc
+            cargo test --release -p jishyn-dsp --test smoke_ci
         '
         ;;
     bundle)
-        target="${1:-j-syn}"
+        target="${1:-jishyn}"
         shift || true
         if [[ "${target}" == "--all" || "${target}" == "all" ]]; then
-            run_jsyn cargo xtask bundle-all --release "$@"
+            run_jishyn cargo xtask bundle-all --release "$@"
         else
-            run_jsyn cargo xtask bundle "${target}" --release "$@"
+            run_jishyn cargo xtask bundle "${target}" --release "$@"
         fi
         ;;
     exec)
         if [[ $# -eq 0 ]]; then
             usage
         fi
-        run_jsyn "$@"
+        run_jishyn "$@"
         ;;
     shell)
         exec "${ENGINE}" run --rm -it \
             -v "${REPO_ROOT}:/workspace" \
-            -v "${JSYN_TARGET_VOL}:/workspace/target" \
+            -v "${JISHYN_TARGET_VOL}:/workspace/target" \
             -v "${CARGO_REGISTRY_VOL}:/usr/local/cargo/registry" \
             -v "${CARGO_GIT_VOL}:/usr/local/cargo/git" \
-            "${JSYN_IMAGE}" bash
+            "${JISHYN_IMAGE}" bash
         ;;
     chamber-run)
         if [[ $# -eq 0 ]]; then

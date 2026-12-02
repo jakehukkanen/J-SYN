@@ -1,13 +1,13 @@
 //! `j-limiter`: Standalone zero-allocation Lookahead S-Curve + True Peak Limiter FX plugin
-//! (VST3 + CLAP), powered by `j-syn-dsp` (`LimiterStereo`) and `j-syn-ui`.
+//! (VST3 + CLAP), powered by `jishyn-dsp` (`LimiterStereo`) and `jishyn-ui`.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use j_syn_dsp::fx::limiter::LimiterStereo;
-use j_syn_dsp::mod_matrix::FxScopeRing;
-use j_syn_dsp::{limiter_lookahead_samples, FxSlotParams, FxType};
-use j_syn_ui::fx_units::fx_slot_float_param;
+use jishyn_dsp::fx::limiter::LimiterStereo;
+use jishyn_dsp::mod_matrix::FxScopeRing;
+use jishyn_dsp::{limiter_lookahead_samples, FxSlotParams, FxType};
+use jishyn_ui::fx_units::fx_slot_float_param;
 use nih_plug::prelude::*;
 use nih_plug_vizia::ViziaState;
 
@@ -232,7 +232,7 @@ mod tests {
             assert!(seen.insert(id.clone()), "Duplicate parameter ID: '{id}'");
         }
         assert_eq!(seen.len(), 10);
-        j_syn_ui::fx_units::assert_all_params_text_roundtrip(&params);
+        jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
     #[test]

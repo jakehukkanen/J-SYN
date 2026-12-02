@@ -1,64 +1,64 @@
-name = "j_syn_pr43_custom_wavetable_sync"
+name = "jishyn_pr43_custom_wavetable_sync"
 description = "PR #43 Check B: Selecting a custom .wav wavetable via OSC 1 dropdown marshals pending_wt_custom -> SyncExternalState -> Custom."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn"
+instance_id = "jishyn"
 scale = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "before_wt"
 
 [[steps]]
 action = "ui_click"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "id:osc1_wt_dropdown"
 button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 100.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "ui_click"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "text:test_fixture"
 button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 250.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "872512720"
 expected = 5.0
 tolerance = 0.01
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "after_wt"
 
 [[steps]]

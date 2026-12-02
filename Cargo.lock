@@ -2137,8 +2137,8 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "j-chorus"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2147,8 +2147,8 @@ dependencies = [
 name = "j-clipper"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2157,8 +2157,8 @@ dependencies = [
 name = "j-delay"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2167,8 +2167,8 @@ dependencies = [
 name = "j-dispersion"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2177,8 +2177,8 @@ dependencies = [
 name = "j-dist"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2187,8 +2187,8 @@ dependencies = [
 name = "j-filter"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2197,8 +2197,8 @@ dependencies = [
 name = "j-flanger"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2207,8 +2207,8 @@ dependencies = [
 name = "j-limiter"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2217,8 +2217,8 @@ dependencies = [
 name = "j-mbdist"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
  "serde",
@@ -2229,8 +2229,8 @@ dependencies = [
 name = "j-ott"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2239,8 +2239,8 @@ dependencies = [
 name = "j-phaser"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2249,60 +2249,18 @@ dependencies = [
 name = "j-reverb"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
-]
-
-[[package]]
-name = "j-syn"
-version = "0.4.1"
-dependencies = [
- "arc-swap",
- "j-syn-dsp",
- "j-syn-ui",
- "nih_plug",
- "nih_plug_vizia",
- "pluginchamber-inspector-protocol",
- "rfd",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "j-syn-dsp"
-version = "0.4.1"
-dependencies = [
- "arc-swap",
- "assert_no_alloc",
- "hound",
- "rustfft",
- "serde",
-]
-
-[[package]]
-name = "j-syn-ui"
-version = "0.4.1"
-dependencies = [
- "cgl",
- "glow",
- "j-syn-dsp",
- "libc",
- "nih_plug",
- "nih_plug_vizia",
- "objc",
- "pluginchamber-inspector-protocol",
- "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "j-tuberes"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
 ]
@@ -2311,8 +2269,8 @@ dependencies = [
 name = "j-utility"
 version = "0.4.1"
 dependencies = [
- "j-syn-dsp",
- "j-syn-ui",
+ "jishyn-dsp",
+ "jishyn-ui",
  "nih_plug",
  "nih_plug_vizia",
  "serde",
@@ -2344,6 +2302,48 @@ dependencies = [
  "libloading 0.7.4",
  "log",
  "pkg-config",
+]
+
+[[package]]
+name = "jishyn"
+version = "0.4.1"
+dependencies = [
+ "arc-swap",
+ "jishyn-dsp",
+ "jishyn-ui",
+ "nih_plug",
+ "nih_plug_vizia",
+ "pluginchamber-inspector-protocol",
+ "rfd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jishyn-dsp"
+version = "0.4.1"
+dependencies = [
+ "arc-swap",
+ "assert_no_alloc",
+ "hound",
+ "rustfft",
+ "serde",
+]
+
+[[package]]
+name = "jishyn-ui"
+version = "0.4.1"
+dependencies = [
+ "cgl",
+ "glow",
+ "jishyn-dsp",
+ "libc",
+ "nih_plug",
+ "nih_plug_vizia",
+ "objc",
+ "pluginchamber-inspector-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

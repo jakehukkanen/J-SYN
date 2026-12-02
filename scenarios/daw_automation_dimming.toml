@@ -1,32 +1,32 @@
-name = "j_syn_daw_automation_dimming"
+name = "jishyn_daw_automation_dimming"
 description = "PR #43 Check A: DAW automation of OSC 1 enabled with zero mouse motion dims and restores OSC 1 cleanly."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn"
+instance_id = "jishyn"
 scale = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_window_size"
-instance_id = "jsyn"
+instance_id = "jishyn"
 width = 1568
 height = 882
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "osc1_enabled"
 
 [[steps]]
@@ -35,7 +35,7 @@ screenshot_id = "osc1_enabled"
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "param:wt_pos_1"
 expect_visible = true
 expect_enabled = true
@@ -44,20 +44,20 @@ min_opacity = 0.9
 # Automate OSC 1 Enabled OFF with ZERO mouse motion
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1515834035"
 normalized = 0.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "param:wt_pos_1"
 expect_visible = true
 expect_enabled = false
@@ -65,7 +65,7 @@ max_opacity = 0.5
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "osc1_dimmed"
 
 [[steps]]
@@ -78,20 +78,20 @@ min_changed_pixels = 3000
 # Restore OSC 1 Enabled ON and verify dimming reverts cleanly (guards sticky CSS opacity bug)
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1515834035"
 normalized = 1.0
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "param:wt_pos_1"
 expect_visible = true
 expect_enabled = true
@@ -99,7 +99,7 @@ min_opacity = 0.9
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "osc1_restored"
 
 [[steps]]

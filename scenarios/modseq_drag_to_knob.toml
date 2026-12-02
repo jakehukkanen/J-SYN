@@ -1,56 +1,56 @@
-name = "j_syn_modseq_drag_to_knob"
+name = "jishyn_modseq_drag_to_knob"
 description = "Verifies Tier 1 semantic ui_drag from MODSEQ 1 pill (id:mod_src:modseq1) onto FILTER 1 CUTOFF knob (param:flt_cutoff_1)."
 
 [[steps]]
 action = "load_plugin"
-path = "target/bundled/j-syn.clap"
-instance_id = "jsyn"
+path = "target/bundled/jishyn.clap"
+instance_id = "jishyn"
 
 [[steps]]
 action = "open_gui"
-instance_id = "jsyn"
+instance_id = "jishyn"
 scale = 1.0
 
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1080172578"
 normalized = 1.0
 
 [[steps]]
 action = "set_param"
-instance_id = "jsyn"
+instance_id = "jishyn"
 param_id = "1031500048"
 normalized = 0.5
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "id:mod_src:modseq1"
 expect_visible = true
 
 [[steps]]
 action = "assert_ui_node"
-instance_id = "jsyn"
+instance_id = "jishyn"
 selector = "param:flt_cutoff_1"
 expect_visible = true
 expect_enabled = true
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "before_drag"
 
 [[steps]]
 action = "ui_drag"
-instance_id = "jsyn"
+instance_id = "jishyn"
 from_selector = "id:mod_src:modseq1"
 to_selector = "param:flt_cutoff_1"
 steps = 16
@@ -58,14 +58,14 @@ button = "left"
 
 [[steps]]
 action = "step"
-instance_id = "jsyn"
+instance_id = "jishyn"
 ms = 1500.0
 fps = 60.0
 realtime_pacing = true
 
 [[steps]]
 action = "screenshot"
-instance_id = "jsyn"
+instance_id = "jishyn"
 id = "after_drag"
 
 [[steps]]

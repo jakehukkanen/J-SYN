@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use j_mbdist::editor::{build_mbdist_ui, mbdist_window_size};
 use j_mbdist::JMbDistPlugin;
-use j_syn_dsp::mod_matrix::FX_SCOPE_LEN;
-use j_syn_ui::preview::render_ui_to_png;
-use j_syn_ui::theme;
-use j_syn_ui::NoopGuiContext;
+use jishyn_dsp::mod_matrix::FX_SCOPE_LEN;
+use jishyn_ui::preview::render_ui_to_png;
+use jishyn_ui::theme;
+use jishyn_ui::NoopGuiContext;
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
@@ -56,7 +56,7 @@ fn main() -> Result<(), String> {
 
     let (default_w, h) = mbdist_window_size();
     let w = card_width_override
-        .map(|cw| cw + (j_syn_ui::tokens::STANDALONE_FX_PAD as u32) * 2)
+        .map(|cw| cw + (jishyn_ui::tokens::STANDALONE_FX_PAD as u32) * 2)
         .unwrap_or(default_w);
     let scale = (scale_pct as f64) / 100.0;
     let pal = theme::find_theme_by_name(&theme_name);
