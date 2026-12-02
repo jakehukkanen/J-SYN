@@ -832,20 +832,21 @@ mod tests {
 
             let mut engine = SynthEngine::new(48_000.0);
             let swap_queue = engine.fx_swap_queue();
-            let worker = FxProvisionWorker::spawn(params.clone(), swap_queue.clone());
 
             let mut sp = SynthParams::default();
             sp.fx_bus_a.slots[0].fx_type = FxType::Chorus;
             sp.fx_bus_a.slots[0].stack = 2;
 
             // Audio thread detects Off != Chorus(stack=2) and marks Bus A Slot 0 for provisioning.
+            // Assert before spawning the worker so its startup poll cannot race this check.
             let _ = engine.process_sample(&sp, &bank);
             assert!(
                 swap_queue.has_pending_provision(),
                 "Audio thread should request provisioning for unprovisioned Chorus slot"
             );
 
-            // Wake worker and wait for it to claim the pending provision mask.
+            // Spawn worker, wake it, and wait for it to claim the pending provision mask.
+            let worker = FxProvisionWorker::spawn(params.clone(), swap_queue.clone());
             worker.wake();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             while swap_queue.has_pending_provision() {
