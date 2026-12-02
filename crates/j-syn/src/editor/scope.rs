@@ -151,28 +151,50 @@ impl View for WavetableScope {
             + tel.dest_offset(ModDestination::osc_mod_depth(self.osc_idx)))
         .clamp(0.0, 1.0);
 
+        struct SlotModPreview<'a> {
+            wt: &'a j_syn_dsp::Wavetable,
+            wt_pos: f32,
+            phase_off: f32,
+            ratio: f32,
+            w1_mode: WarpMode,
+            w1_amt: f32,
+            w2_mode: WarpMode,
+            w2_amt: f32,
+        }
+
+        impl<'a> SlotModPreview<'a> {
+            #[inline]
+            fn sample(&self, base_p: f32) -> f32 {
+                let mod_p = (base_p * self.ratio + self.phase_off).rem_euclid(1.0);
+                j_syn_dsp::sample_with_dual_warp(
+                    self.wt,
+                    self.wt_pos,
+                    mod_p,
+                    0.0,
+                    self.w1_mode,
+                    self.w1_amt,
+                    0.0,
+                    self.w2_mode,
+                    self.w2_amt,
+                    0.0,
+                    EngineMode::Vintage2007,
+                )
+            }
+        }
+
         let car_semi =
             osc.pitch.value() + tel.dest_offset(ModDestination::osc_pitch(self.osc_idx)) * 96.0;
-        let sample_slot_mod = |mode: WarpMode, amt: f32, base_p: f32| -> f32 {
-            let Some(m_idx) = mode.mod_source_osc_index().filter(|_| amt > 1e-4) else {
-                return 0.0;
-            };
+        let mut mod1_guard = None;
+        let mut mod2_guard = None;
+        let resolve_slot_mod = |mode: WarpMode, amt: f32| {
+            let m_idx = mode.mod_source_osc_index().filter(|_| amt > 1e-4)?;
             let m_osc = &self.params.oscs[m_idx];
-            let m_custom_guard;
-            let m_wt: &j_syn_dsp::Wavetable = match m_osc.wt_select.value().factory_preset() {
-                Some(preset) => self.bank.factory_table(preset),
-                None => {
-                    m_custom_guard = self.bank.osc_tables[m_idx].load();
-                    &m_custom_guard
-                }
-            };
             let m_semi =
                 m_osc.pitch.value() + tel.dest_offset(ModDestination::osc_pitch(m_idx)) * 96.0;
             let ratio = 2.0_f32.powf((m_semi - car_semi) / 12.0).clamp(0.25, 8.0);
             let m_phase_off = ((m_osc.phase.value() / 360.0)
                 + tel.dest_offset(ModDestination::osc_phase(m_idx)))
             .rem_euclid(1.0);
-            let mod_p = (base_p * ratio + m_phase_off).rem_euclid(1.0);
             let m_wt_pos = (m_osc.wt_pos.value()
                 + tel.dest_offset(ModDestination::osc_wt_pos(m_idx)))
             .clamp(0.0, 1.0);
@@ -184,28 +206,64 @@ impl View for WavetableScope {
             let m_w2_amt = (m_osc.warp2_amount.value()
                 + tel.dest_offset(ModDestination::osc_mod_depth(m_idx)))
             .clamp(0.0, 1.0);
-            j_syn_dsp::sample_with_dual_warp(
-                m_wt,
+            Some((
+                m_idx,
                 m_wt_pos,
-                mod_p,
-                0.0,
+                m_phase_off,
+                ratio,
                 m_w1_mode,
                 m_w1_amt,
-                0.0,
                 m_w2_mode,
                 m_w2_amt,
-                0.0,
-                EngineMode::Vintage2007,
-            )
+            ))
         };
+
+        let mod1_preview = resolve_slot_mod(warp1_mode, warp1_amount).map(
+            |(m_idx, wt_pos, phase_off, ratio, w1_mode, w1_amt, w2_mode, w2_amt)| {
+                let wt: &j_syn_dsp::Wavetable =
+                    match self.params.oscs[m_idx].wt_select.value().factory_preset() {
+                        Some(preset) => self.bank.factory_table(preset),
+                        None => mod1_guard.insert(self.bank.osc_tables[m_idx].load()),
+                    };
+                SlotModPreview {
+                    wt,
+                    wt_pos,
+                    phase_off,
+                    ratio,
+                    w1_mode,
+                    w1_amt,
+                    w2_mode,
+                    w2_amt,
+                }
+            },
+        );
+        let mod2_preview = resolve_slot_mod(warp2_mode, warp2_amount).map(
+            |(m_idx, wt_pos, phase_off, ratio, w1_mode, w1_amt, w2_mode, w2_amt)| {
+                let wt: &j_syn_dsp::Wavetable =
+                    match self.params.oscs[m_idx].wt_select.value().factory_preset() {
+                        Some(preset) => self.bank.factory_table(preset),
+                        None => mod2_guard.insert(self.bank.osc_tables[m_idx].load()),
+                    };
+                SlotModPreview {
+                    wt,
+                    wt_pos,
+                    phase_off,
+                    ratio,
+                    w1_mode,
+                    w1_amt,
+                    w2_mode,
+                    w2_amt,
+                }
+            },
+        );
 
         const PREVIEW_PTS: usize = 128;
         let mut pts = [0.0_f32; PREVIEW_PTS];
         for (i, pt) in pts.iter_mut().enumerate() {
             let base_p = i as f32 / (PREVIEW_PTS - 1) as f32;
             let car_p = (base_p + phase_offset).rem_euclid(1.0);
-            let mod1_sig = sample_slot_mod(warp1_mode, warp1_amount, base_p);
-            let mod2_sig = sample_slot_mod(warp2_mode, warp2_amount, base_p);
+            let mod1_sig = mod1_preview.as_ref().map_or(0.0, |m| m.sample(base_p));
+            let mod2_sig = mod2_preview.as_ref().map_or(0.0, |m| m.sample(base_p));
             let fm1 = if warp1_mode.is_fm() {
                 mod1_sig * warp1_amount
             } else {

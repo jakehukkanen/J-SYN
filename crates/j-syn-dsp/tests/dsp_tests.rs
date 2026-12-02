@@ -499,7 +499,7 @@ fn dual_warp_bend_spectrum_fm_rm_and_dual_feedback_produce_finite_audio() {
         (WarpMode::Fm2, 0.5, WarpMode::Fm3, 0.5),
     ];
 
-    for (w1, a1, w2, a2) in combos {
+    let render_combo = |w1: WarpMode, a1: f32, w2: WarpMode, a2: f32| -> Vec<f32> {
         let mut engine = SynthEngine::new(48_000.0);
         let mut params = SynthParams::default();
         params.oscs[0].level = 0.8;
@@ -513,6 +513,7 @@ fn dual_warp_bend_spectrum_fm_rm_and_dual_feedback_produce_finite_audio() {
         params.oscs[2].pitch_semitones = 12.0;
 
         engine.note_on(0, 60, 1.0, None, &params);
+        let mut out = Vec::with_capacity(1024);
         let mut peak = 0.0_f32;
         for _ in 0..1024 {
             let (l, r) = engine.process_sample(&params, &bank);
@@ -521,9 +522,40 @@ fn dual_warp_bend_spectrum_fm_rm_and_dual_feedback_produce_finite_audio() {
                 "Non-finite audio for ({w1:?}, {w2:?})"
             );
             peak = peak.max(l.abs()).max(r.abs());
+            out.push(l);
         }
         assert!(peak > 0.05, "Expected non-silent audio for ({w1:?}, {w2:?})");
+        out
+    };
+
+    for (w1, a1, w2, a2) in combos {
+        let _ = render_combo(w1, a1, w2, a2);
     }
+
+    // Verify WARP2 actively contributes when paired with a feedback FM1 tap
+    let fm2_only_50 = render_combo(WarpMode::Fm2, 0.5, WarpMode::None, 0.0);
+    let fm2_and_fm3 = render_combo(WarpMode::Fm2, 0.5, WarpMode::Fm3, 0.5);
+    let diff_fm: f32 = fm2_only_50
+        .iter()
+        .zip(&fm2_and_fm3)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum();
+    assert!(
+        diff_fm > 0.1,
+        "Expected (Fm2, Fm3) to differ from (Fm2, None), diff={diff_fm}"
+    );
+
+    let fm2_only_65 = render_combo(WarpMode::Fm2, 0.65, WarpMode::None, 0.0);
+    let fm2_and_rm3 = render_combo(WarpMode::Fm2, 0.65, WarpMode::Rm3, 0.8);
+    let diff_rm: f32 = fm2_only_65
+        .iter()
+        .zip(&fm2_and_rm3)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum();
+    assert!(
+        diff_rm > 0.1,
+        "Expected (Fm2, Rm3) to differ from (Fm2, None), diff={diff_rm}"
+    );
 }
 
 #[test]

@@ -260,12 +260,12 @@ impl OscillatorState {
         let phase_offset = params.phase_offset.rem_euclid(1.0).fract();
 
         let fm1_offset = if params.warp1_mode.is_fm() {
-            conditioned_mods[0] * params.warp1_amount
+            conditioned_mods[0] * params.warp1_amount.clamp(0.0, 1.0)
         } else {
             0.0
         };
         let fm2_offset = if params.warp2_mode.is_fm() {
-            conditioned_mods[1] * params.warp2_amount
+            conditioned_mods[1] * params.warp2_amount.clamp(0.0, 1.0)
         } else {
             0.0
         };
