@@ -916,12 +916,28 @@ fn distortion_and_insert_defaults_are_classic_a_and_legacy_patches_preserve_expl
     let mut legacy = JishynPatch::default();
     legacy.version = 2;
     legacy.enum_names.insert("fx_dist_m_1".into(), "Tube".into());
-    legacy.enum_names.insert("fx_mb_m_1_1".into(), "Tube".into());
+    legacy.enum_names.insert("mb_m_1_1".into(), "Tube".into());
     legacy.params.insert("ins_enabled_1".into(), 1.0);
     legacy.enum_names.insert("ins_mode_1".into(), "Off".into());
     legacy.apply(&params, &gui, &bank);
 
     assert_eq!(rec.written_label(&params, "fx_dist_m_1"), "Tube");
+    assert_eq!(rec.written_label(&params, "mb_m_1_1"), "Tube");
     assert!((rec.written_norm(&params, "ins_enabled_1") - 1.0).abs() < 1e-5);
     assert_eq!(rec.written_label(&params, "ins_mode_1"), "Off");
+
+    // Pre-ins_enabled legacy patch: active ins_mode_1 without ins_enabled_1 stays enabled (1.0),
+    // while Off or absent ins_mode_2 without ins_enabled_2 stays disabled (0.0).
+    let rec_pre = Arc::new(RecordingGuiContext::default());
+    let gui_pre: Arc<dyn GuiContext> = rec_pre.clone();
+    let mut pre_ins = JishynPatch::default();
+    pre_ins.version = 2;
+    pre_ins.enum_names.insert("ins_mode_1".into(), "Tube".into());
+    pre_ins.enum_names.insert("ins_mode_2".into(), "Off".into());
+    pre_ins.apply(&params, &gui_pre, &bank);
+
+    assert!((rec_pre.written_norm(&params, "ins_enabled_1") - 1.0).abs() < 1e-5);
+    assert_eq!(rec_pre.written_label(&params, "ins_mode_1"), "Tube");
+    assert!(rec_pre.written_norm(&params, "ins_enabled_2").abs() < 1e-5);
+    assert_eq!(rec_pre.written_label(&params, "ins_mode_2"), "Off");
 }
