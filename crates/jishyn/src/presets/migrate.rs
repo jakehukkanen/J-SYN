@@ -388,6 +388,12 @@ pub(super) fn resolve_patch_param_norm(patch: &JishynPatch, id: &str, ptr: Param
                             let old_idx = (n * 4.0).round().clamp(0.0, 4.0);
                             return clamp_finite_norm(ptr.preview_normalized(old_idx + 1.0), ptr);
                         }
+                        if patch.version < 5
+                            && (id.starts_with("warp_mode_") || id.starts_with("warp2_mode_"))
+                        {
+                            let old_idx = (n * 11.0).round().clamp(0.0, 11.0);
+                            return clamp_finite_norm(ptr.preview_normalized(old_idx), ptr);
+                        }
                         if patch.version < 2 {
                             if let Some(migrated) =
                                 migrate_legacy_v1_enum_norm(id, n, &patch.params, ptr)

@@ -166,7 +166,7 @@ impl View for WavetableScope {
             #[inline]
             fn sample(&self, base_p: f32) -> f32 {
                 let mod_p = (base_p * self.ratio + self.phase_off).rem_euclid(1.0);
-                jishyn_dsp::sample_with_dual_warp(
+                let mut sig = jishyn_dsp::sample_with_dual_warp(
                     self.wt,
                     self.wt_pos,
                     mod_p,
@@ -178,7 +178,14 @@ impl View for WavetableScope {
                     self.w2_amt,
                     0.0,
                     EngineMode::Vintage2007,
-                )
+                );
+                if self.w1_mode.is_shape() {
+                    sig = jishyn_dsp::evaluate_osc_shape(self.w1_mode, sig, self.w1_amt);
+                }
+                if self.w2_mode.is_shape() {
+                    sig = jishyn_dsp::evaluate_osc_shape(self.w2_mode, sig, self.w2_amt);
+                }
+                sig
             }
         }
 
@@ -287,11 +294,15 @@ impl View for WavetableScope {
                 fm2,
                 EngineMode::Vintage2007,
             );
-            if warp1_mode.is_rm() {
-                sig *= (1.0 - warp1_amount) + warp1_amount * mod1_sig;
-            }
-            if warp2_mode.is_rm() {
-                sig *= (1.0 - warp2_amount) + warp2_amount * mod2_sig;
+            for (mode, amt, mod_sig) in [
+                (warp1_mode, warp1_amount, mod1_sig),
+                (warp2_mode, warp2_amount, mod2_sig),
+            ] {
+                if mode.is_rm() {
+                    sig *= (1.0 - amt) + amt * mod_sig;
+                } else if mode.is_shape() {
+                    sig = jishyn_dsp::evaluate_osc_shape(mode, sig, amt);
+                }
             }
             *pt = sig;
         }

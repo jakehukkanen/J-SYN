@@ -55,6 +55,13 @@ const WARP_ITEMS: &[(&str, WarpModeParam)] = &[
     ("RM 2", WarpModeParam::Rm2),
     ("RM 3", WarpModeParam::Rm3),
     ("RM 4", WarpModeParam::Rm4),
+    ("Soft", WarpModeParam::SoftClip),
+    ("Hard", WarpModeParam::HardClip),
+    ("Tube", WarpModeParam::Tube),
+    ("Diode", WarpModeParam::Diode),
+    ("L-Fold", WarpModeParam::LinearFold),
+    ("S-Fold", WarpModeParam::SineFold),
+    ("Crush", WarpModeParam::Bitcrush),
 ];
 
 const WARP_ROOT_ITEMS: &[(&str, WarpModeParam)] = &[("Off", WarpModeParam::None)];
@@ -84,6 +91,18 @@ const WARP_CATEGORIES: &[EnumDropdownCategory<WarpModeParam>] = &[
             ("RM 2", WarpModeParam::Rm2),
             ("RM 3", WarpModeParam::Rm3),
             ("RM 4", WarpModeParam::Rm4),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "Shape",
+        items: &[
+            ("Soft Clip", WarpModeParam::SoftClip),
+            ("Hard Clip", WarpModeParam::HardClip),
+            ("Tube", WarpModeParam::Tube),
+            ("Diode", WarpModeParam::Diode),
+            ("Linear Fold", WarpModeParam::LinearFold),
+            ("Sine Fold", WarpModeParam::SineFold),
+            ("Bitcrush", WarpModeParam::Bitcrush),
         ],
     },
 ];
@@ -441,12 +460,15 @@ mod tests {
 
     #[test]
     fn warp_dropdown_categories_match_warp_items_exactly() {
+        use nih_plug::prelude::Enum;
+
         let mut flat: Vec<WarpModeParam> = WARP_ITEMS.iter().map(|&(_, v)| v).collect();
         let mut categorized: Vec<WarpModeParam> =
             WARP_ROOT_ITEMS.iter().map(|&(_, v)| v).collect();
         for cat in WARP_CATEGORIES {
             categorized.extend(cat.items.iter().map(|&(_, v)| v));
         }
+        assert_eq!(flat.len(), WarpModeParam::variants().len());
         assert_eq!(flat.len(), categorized.len());
         flat.sort_by_key(|v| *v as usize);
         categorized.sort_by_key(|v| *v as usize);

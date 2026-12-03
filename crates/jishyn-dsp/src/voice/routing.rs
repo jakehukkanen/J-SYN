@@ -331,6 +331,7 @@ pub(super) fn process_voice_bus<F: StereoFilterStage>(
             oscillators[a].fb_lp_state = [0.0; 2];
             oscillators[a].fb_dc_x1 = 0.0;
             oscillators[a].fb_dc_y1 = 0.0;
+            oscillators[a].reset_shape_state();
             osc_out[a] = 0.0;
             continue;
         }

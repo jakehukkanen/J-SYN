@@ -4562,3 +4562,369 @@ fn mseg_exponential_symmetry_inverse_vertical_walls_and_32_nodes() {
     assert_eq!(st_oneshot.display_phase, 1.0);
     assert!(settled.abs() < 1e-5, "Completed OneShot trailing wall should settle at 0.0, got {settled}");
 }
+
+#[test]
+fn osc_waveshaper_modes_bypass_continuity_and_pre_mod_fm_rm() {
+    use jishyn_dsp::{
+        EngineMode, FactoryWavetable, OscParams, OscillatorState, SynthEngine, SynthParams,
+        WarpMode, WavetableBank,
+    };
+
+    let bank = WavetableBank::new();
+    let wt_shapes = bank.factory_table(FactoryWavetable::BasicShapes);
+    let sr = 48_000.0_f32;
+    let shape_modes = [
+        WarpMode::SoftClip,
+        WarpMode::HardClip,
+        WarpMode::Tube,
+        WarpMode::Diode,
+        WarpMode::LinearFold,
+        WarpMode::SineFold,
+        WarpMode::Bitcrush,
+    ];
+
+    // 1. All 7 Shape modes produce finite, bounded output in Hq & Vintage2007 and bypass cleanly at 0%.
+    for engine_mode in [EngineMode::Hq, EngineMode::Vintage2007] {
+        for &mode in &shape_modes {
+            let mut osc_dry = OscillatorState::new();
+            let mut osc_zero = OscillatorState::new();
+            let mut osc_wet = OscillatorState::new();
+
+            let p_dry = OscParams {
+                enabled: true,
+                wt_pos: 0.25, // sine
+                level: 1.0,
+                ..Default::default()
+            };
+            let p_zero = OscParams {
+                warp1_mode: mode,
+                warp1_amount: 0.0,
+                ..p_dry
+            };
+            let p_wet = OscParams {
+                warp1_mode: mode,
+                warp1_amount: 0.75,
+                ..p_dry
+            };
+
+            let mut diff_wet = 0.0_f32;
+            for _ in 0..256 {
+                let (r_dry, l_dry, _) = osc_dry.process_sample(
+                    0,
+                    &p_dry,
+                    wt_shapes,
+                    220.0,
+                    sr,
+                    engine_mode,
+                    [0.0; 2],
+                    [false; 2],
+                );
+                let (r_zero, l_zero, _) = osc_zero.process_sample(
+                    0,
+                    &p_zero,
+                    wt_shapes,
+                    220.0,
+                    sr,
+                    engine_mode,
+                    [0.0; 2],
+                    [false; 2],
+                );
+                let (r_wet, l_wet, _) = osc_wet.process_sample(
+                    0,
+                    &p_wet,
+                    wt_shapes,
+                    220.0,
+                    sr,
+                    engine_mode,
+                    [0.0; 2],
+                    [false; 2],
+                );
+                assert!(r_wet.is_finite() && l_wet.is_finite());
+                assert!(r_wet.abs() <= 1.6 && l_wet.abs() <= 1.6);
+                assert!((r_dry - r_zero).abs() < 1e-6 && (l_dry - l_zero).abs() < 1e-6);
+                diff_wet += (r_wet - r_dry).abs();
+            }
+            assert!(diff_wet > 1.0, "Expected {mode:?} ({engine_mode:?}) to alter waveform");
+        }
+    }
+
+    // 2. Pre-output / pre-mod: folding OSC 1 with level = 0.0 alters OSC 2 when OSC 2 uses Fm1 / Rm1.
+    for mod_mode in [WarpMode::Fm1, WarpMode::Rm1] {
+        let run_osc2 = |fold_amt: f32| -> Vec<f32> {
+            let mut eng = SynthEngine::new(sr);
+            let mut p = SynthParams::default();
+            p.engine_mode = EngineMode::Hq;
+            p.amp_attack_s = 0.001;
+            p.oscs[0].enabled = true;
+            p.oscs[0].wt_pos = 0.25; // sine
+            p.oscs[0].level = 0.0;
+            p.oscs[0].warp1_mode = WarpMode::LinearFold;
+            p.oscs[0].warp1_amount = fold_amt;
+            p.oscs[1].enabled = true;
+            p.oscs[1].wt_pos = 0.25; // sine
+            p.oscs[1].level = 0.8;
+            p.oscs[1].warp1_mode = mod_mode;
+            p.oscs[1].warp1_amount = 0.65;
+            eng.note_on(0, 60, 1.0, None, &p);
+            (0..256).map(|_| eng.process_sample(&p, &bank).0).collect()
+        };
+
+        let unshaped = run_osc2(0.0);
+        let folded = run_osc2(0.85);
+        let delta: f32 = unshaped.iter().zip(&folded).map(|(a, b)| (a - b).abs()).sum();
+        assert!(
+            delta > 1.0,
+            "Expected pre-mod LinearFold on muted OSC 1 to alter OSC 2 via {mod_mode:?}, delta={delta}"
+        );
+    }
+
+    // 3. Serial WARP1 -> WARP2 ordering: (LinearFold -> Rm1) != (Rm1 -> LinearFold), and Tube -> LinearFold stacks.
+    let eval_serial = |w1: WarpMode, a1: f32, w2: WarpMode, a2: f32| -> f32 {
+        let mut osc = OscillatorState::new();
+        let p = OscParams {
+            enabled: true,
+            wt_pos: 0.25,
+            warp1_mode: w1,
+            warp1_amount: a1,
+            warp2_mode: w2,
+            warp2_amount: a2,
+            level: 1.0,
+            ..Default::default()
+        };
+        let mut acc = 0.0_f32;
+        for i in 0..128 {
+            let mod_sig = (i as f32 * 0.13).sin();
+            let (raw, _, _) = osc.process_sample(
+                0,
+                &p,
+                wt_shapes,
+                220.0,
+                sr,
+                EngineMode::Hq,
+                [mod_sig, mod_sig],
+                [false, false],
+            );
+            acc += raw.abs();
+        }
+        acc
+    };
+    let fold_then_rm = eval_serial(WarpMode::LinearFold, 0.8, WarpMode::Rm1, 0.7);
+    let rm_then_fold = eval_serial(WarpMode::Rm1, 0.7, WarpMode::LinearFold, 0.8);
+    assert!(
+        (fold_then_rm - rm_then_fold).abs() > 0.5,
+        "Expected WARP1->WARP2 serial order to differ: {fold_then_rm} vs {rm_then_fold}"
+    );
+    let single_tube = eval_serial(WarpMode::Tube, 0.6, WarpMode::None, 0.0);
+    let tube_then_fold = eval_serial(WarpMode::Tube, 0.6, WarpMode::LinearFold, 0.7);
+    assert!((single_tube - tube_then_fold).abs() > 0.5);
+
+    // 4. First-sample continuity at non-zero phase_offset + mid-note mode switch produces no spike or NaN.
+    let mut osc_cont = OscillatorState::new();
+    let mut p_cont = OscParams {
+        enabled: true,
+        wt_pos: 0.25,
+        phase_offset: 0.25,
+        warp1_mode: WarpMode::LinearFold,
+        warp1_amount: 0.8,
+        level: 1.0,
+        ..Default::default()
+    };
+    let (first_raw, _, _) = osc_cont.process_sample(
+        0,
+        &p_cont,
+        wt_shapes,
+        440.0,
+        sr,
+        EngineMode::Hq,
+        [0.0; 2],
+        [false; 2],
+    );
+    assert!(first_raw.is_finite() && first_raw.abs() <= 1.05);
+    p_cont.warp1_mode = WarpMode::Diode;
+    let (switched_raw, _, _) = osc_cont.process_sample(
+        0,
+        &p_cont,
+        wt_shapes,
+        440.0,
+        sr,
+        EngineMode::Hq,
+        [0.0; 2],
+        [false; 2],
+    );
+    assert!(switched_raw.is_finite() && switched_raw.abs() <= 1.05);
+
+    // 5. Per-unison independence: Unison = 2 with detune shapes each voice independently.
+    let mut osc_uni = OscillatorState::new();
+    let p_uni = OscParams {
+        enabled: true,
+        wt_pos: 0.25,
+        unison: 2,
+        detune: 0.6,
+        spread: 1.0,
+        warp1_mode: WarpMode::LinearFold,
+        warp1_amount: 0.7,
+        level: 1.0,
+        ..Default::default()
+    };
+    let mut uni_energy = 0.0_f32;
+    for _ in 0..128 {
+        let (_, l, r) = osc_uni.process_sample(
+            0,
+            &p_uni,
+            wt_shapes,
+            220.0,
+            sr,
+            EngineMode::Hq,
+            [0.0; 2],
+            [false; 2],
+        );
+        assert!(l.is_finite() && r.is_finite());
+        uni_energy += (l - r).abs();
+    }
+    assert!(uni_energy > 0.1, "Expected detuned stereo unison spread after per-voice shaping");
+}
+
+#[test]
+fn osc_waveshaper_hq_adaa_reduces_high_freq_aliasing() {
+    use jishyn_dsp::{EngineMode, FactoryWavetable, OscParams, OscillatorState, WarpMode, WavetableBank};
+
+    let bank = WavetableBank::new();
+    let wt = bank.factory_table(FactoryWavetable::BasicShapes);
+    let sr = 48_000.0_f32;
+    let f0 = 3_977.0_f32; // high-frequency sine so harmonics fold above Nyquist
+
+    let measure_step_rms = |mode: WarpMode, engine_mode: EngineMode| -> f32 {
+        let mut osc = OscillatorState::new();
+        let p = OscParams {
+            enabled: true,
+            wt_pos: 0.25, // sine
+            warp1_mode: mode,
+            warp1_amount: 0.85,
+            level: 1.0,
+            ..Default::default()
+        };
+        // High-frequency derivative proxy (2nd difference energy) highlights aliased HF jitter.
+        let mut prev2 = 0.0_f32;
+        let mut prev1 = 0.0_f32;
+        let mut acc = 0.0_f64;
+        let n = 1024;
+        for i in 0..n {
+            let (x, _, _) = osc.process_sample(
+                0,
+                &p,
+                wt,
+                f0,
+                sr,
+                engine_mode,
+                [0.0; 2],
+                [false; 2],
+            );
+            if i >= 16 {
+                let d2 = x - 2.0 * prev1 + prev2;
+                acc += (d2 * d2) as f64;
+            }
+            prev2 = prev1;
+            prev1 = x;
+        }
+        (acc / (n - 16) as f64).sqrt() as f32
+    };
+
+    for mode in [
+        WarpMode::SoftClip,
+        WarpMode::HardClip,
+        WarpMode::LinearFold,
+        WarpMode::SineFold,
+    ] {
+        let hf_hq = measure_step_rms(mode, EngineMode::Hq);
+        let hf_v2007 = measure_step_rms(mode, EngineMode::Vintage2007);
+        assert!(
+            hf_hq < hf_v2007,
+            "Expected Hq ADAA to reduce high-frequency aliasing vs Vintage2007 for {mode:?}: hq={hf_hq} vs v2007={hf_v2007}"
+        );
+    }
+}
+
+#[test]
+fn osc_bitcrush_sample_rate_invariant_and_shaper_state_resets() {
+    use jishyn_dsp::{EngineMode, FactoryWavetable, OscParams, OscillatorState, WarpMode, WavetableBank};
+
+    let bank = WavetableBank::new();
+    let wt = bank.factory_table(FactoryWavetable::BasicShapes);
+
+    // 1. Bitcrush sample-rate invariance: 100 ms at 48 kHz vs 96 kHz yields matching S&H transitions.
+    let count_transitions = |sr: f32| -> usize {
+        let mut osc = OscillatorState::new();
+        let p = OscParams {
+            enabled: true,
+            wt_pos: 0.25, // sine
+            warp1_mode: WarpMode::Bitcrush,
+            warp1_amount: 1.0,
+            level: 1.0,
+            ..Default::default()
+        };
+        let n = (sr * 0.1).round() as usize;
+        let mut prev = 0.0_f32;
+        let mut transitions = 0usize;
+        for i in 0..n {
+            let (x, _, _) = osc.process_sample(0, &p, wt, 220.0, sr, EngineMode::Hq, [0.0; 2], [false; 2]);
+            if i > 0 && (x - prev).abs() > 1e-6 {
+                transitions += 1;
+            }
+            prev = x;
+        }
+        transitions
+    };
+    let t48 = count_transitions(48_000.0);
+    let t96 = count_transitions(96_000.0);
+    assert!(
+        t48.abs_diff(t96) <= 2,
+        "Expected Bitcrush S&H transition count to be sample-rate invariant: 48k={t48} vs 96k={t96}"
+    );
+
+    // 2. 0% bypass and Hq -> Vintage2007 -> Hq reset stale Bitcrush/ADAA state cleanly.
+    let mut osc = OscillatorState::new();
+    let mut p = OscParams {
+        enabled: true,
+        wt_pos: 0.25,
+        phase_offset: 0.25,
+        warp1_mode: WarpMode::Bitcrush,
+        warp1_amount: 1.0,
+        level: 1.0,
+        ..Default::default()
+    };
+    let _ = osc.process_sample(0, &p, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    // Drop to 0% bypass -> must reset crush_phase[0] = 1.0 and crush_hold[0] = 0.0
+    p.warp1_amount = 0.0;
+    let _ = osc.process_sample(0, &p, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    // Jump back to 100%: sample 0 must immediately capture fresh input, not stale hold
+    p.warp1_amount = 1.0;
+    let (fresh, _, _) =
+        osc.process_sample(0, &p, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    assert!(fresh.is_finite() && fresh.abs() > 0.1);
+
+    // 3. on_note_on(retrig = false) clears shaper state so a reused voice doesn't leak prior note.
+    let mut rng = 0x1234_5678_u32;
+    let mut osc_a = OscillatorState::new();
+    let p_fold = OscParams {
+        enabled: true,
+        wt_pos: 0.25,
+        warp1_mode: WarpMode::LinearFold,
+        warp1_amount: 0.85,
+        level: 1.0,
+        ..Default::default()
+    };
+    for _ in 0..32 {
+        let _ = osc_a.process_sample(0, &p_fold, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    }
+    osc_a.on_note_on(false, &mut rng);
+    let mut osc_b = OscillatorState::new();
+    osc_b.phases = osc_a.phases;
+    let (ra, _, _) =
+        osc_a.process_sample(0, &p_fold, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    let (rb, _, _) =
+        osc_b.process_sample(0, &p_fold, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    assert!(
+        (ra - rb).abs() < 1e-6,
+        "Expected on_note_on(retrig = false) to start with clean shaper state: {ra} vs {rb}"
+    );
+}

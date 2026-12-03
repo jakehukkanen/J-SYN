@@ -94,6 +94,20 @@ pub enum WarpModeParam {
     Rm3,
     #[name = "RM 4"]
     Rm4,
+    #[name = "Soft Clip"]
+    SoftClip,
+    #[name = "Hard Clip"]
+    HardClip,
+    #[name = "Tube"]
+    Tube,
+    #[name = "Diode"]
+    Diode,
+    #[name = "Linear Fold"]
+    LinearFold,
+    #[name = "Sine Fold"]
+    SineFold,
+    #[name = "Bitcrush"]
+    Bitcrush,
 }
 
 impl From<WarpModeParam> for WarpMode {
@@ -111,6 +125,13 @@ impl From<WarpModeParam> for WarpMode {
             WarpModeParam::Rm2 => WarpMode::Rm2,
             WarpModeParam::Rm3 => WarpMode::Rm3,
             WarpModeParam::Rm4 => WarpMode::Rm4,
+            WarpModeParam::SoftClip => WarpMode::SoftClip,
+            WarpModeParam::HardClip => WarpMode::HardClip,
+            WarpModeParam::Tube => WarpMode::Tube,
+            WarpModeParam::Diode => WarpMode::Diode,
+            WarpModeParam::LinearFold => WarpMode::LinearFold,
+            WarpModeParam::SineFold => WarpMode::SineFold,
+            WarpModeParam::Bitcrush => WarpMode::Bitcrush,
         }
     }
 }
