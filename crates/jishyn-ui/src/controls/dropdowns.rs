@@ -645,6 +645,118 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn build_sectioned_enum_dropdown<'a, L, Params, E, P, FMap>(
+    cx: &'a mut Context,
+    params_lens: L,
+    params: Arc<Params>,
+    gui_context: Arc<dyn GuiContext>,
+    params_to_param: FMap,
+    trigger_items: &'static [(&'static str, E)],
+    root_items: &'static [(&'static str, E)],
+    categories: &'static [EnumDropdownCategory<E>],
+) -> Handle<'a, ScrollDropdown>
+where
+    L: Lens<Target = Arc<Params>> + Clone,
+    Params: Send + Sync + 'static,
+    E: Enum + Copy + PartialEq + Send + Sync + 'static,
+    P: Param<Plain = E> + 'static,
+    FMap: Fn(&Arc<Params>) -> &P + Copy + Send + Sync + 'static,
+{
+    let p_scroll = params.clone();
+    let g_scroll = gui_context.clone();
+
+    ScrollDropdown::new(
+        cx,
+        move |cx, delta| {
+            step_enum_items(
+                cx,
+                &p_scroll,
+                &g_scroll,
+                params_to_param,
+                trigger_items,
+                delta,
+            );
+        },
+        move |cx| {
+            let lens_trig = params_lens.clone();
+            Dropdown::new(
+                cx,
+                move |cx| {
+                    let text_lens = lens_trig.map(move |params| {
+                        let param = params_to_param(params);
+                        let cur = param.unmodulated_plain_value();
+                        trigger_items
+                            .iter()
+                            .find(|&&(_, v)| v == cur)
+                            .map(|&(lbl, _)| lbl.to_string())
+                            .unwrap_or_else(|| {
+                                param.normalized_value_to_string(
+                                    param.modulated_normalized_value(),
+                                    true,
+                                )
+                            })
+                    });
+                    HStack::new(cx, move |cx| {
+                        build_dropdown_trigger_labels(cx, text_lens);
+                    })
+                    .width(Stretch(1.0))
+                    .height(Stretch(1.0))
+                    .child_top(Pixels(0.0))
+                    .child_bottom(Pixels(0.0))
+                    .overflow(Overflow::Hidden)
+                },
+                move |cx| {
+                    let p_popup = params.clone();
+                    let g_popup = gui_context.clone();
+                    PopupScrollCapture::new(cx, move |cx| {
+                        ScrollView::new(cx, 0.0, 0.0, false, true, move |cx| {
+                            VStack::new(cx, move |cx| {
+                                for &(label, val) in root_items {
+                                    let p_ref = p_popup.clone();
+                                    let g_ref = g_popup.clone();
+                                    bold_label(cx, label, "dropdown-item").on_press(move |cx| {
+                                        set_enum_param(
+                                            cx,
+                                            &p_ref,
+                                            &g_ref,
+                                            params_to_param,
+                                            val,
+                                        );
+                                        cx.emit(PopupEvent::Close);
+                                    });
+                                }
+                                for cat in categories {
+                                    bold_label(cx, cat.name, "dropdown-section-header")
+                                        .hoverable(false);
+                                    for &(label, val) in cat.items {
+                                        let p_ref = p_popup.clone();
+                                        let g_ref = g_popup.clone();
+                                        bold_label(cx, label, "dropdown-item")
+                                            .class("dropdown-section-item")
+                                            .on_press(move |cx| {
+                                                set_enum_param(
+                                                    cx,
+                                                    &p_ref,
+                                                    &g_ref,
+                                                    params_to_param,
+                                                    val,
+                                                );
+                                                cx.emit(PopupEvent::Close);
+                                            });
+                                    }
+                                }
+                            })
+                            .class("dropdown-scroll-content");
+                        })
+                        .class("dropdown-scroll-compact");
+                    });
+                },
+            )
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn build_prefixed_enum_dropdown<'a, L, Params, E, P, FMap>(
     cx: &'a mut Context,
     params_lens: L,

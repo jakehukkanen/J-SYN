@@ -51,6 +51,33 @@ where
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_sectioned_enum_dropdown<'a, E, P, FMap>(
+    cx: &'a mut Context,
+    params: Arc<JishynPluginParams>,
+    gui_context: Arc<dyn GuiContext>,
+    params_to_param: FMap,
+    trigger_items: &'static [(&'static str, E)],
+    root_items: &'static [(&'static str, E)],
+    categories: &'static [EnumDropdownCategory<E>],
+) -> Handle<'a, ScrollDropdown>
+where
+    E: Enum + Copy + PartialEq + Send + Sync + 'static,
+    P: Param<Plain = E> + 'static,
+    FMap: Fn(&Arc<JishynPluginParams>) -> &P + Copy + Send + Sync + 'static,
+{
+    jishyn_ui::controls::build_sectioned_enum_dropdown(
+        cx,
+        UiData::params,
+        params,
+        gui_context,
+        params_to_param,
+        trigger_items,
+        root_items,
+        categories,
+    )
+}
+
 pub(crate) fn build_enum_dropdown<'a, E, P, FMap>(
     cx: &'a mut Context,
     params: Arc<JishynPluginParams>,

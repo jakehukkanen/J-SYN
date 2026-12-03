@@ -1,6 +1,7 @@
 //! Shared `nih_plug::Enum` parameter types, DSP conversions, and dropdown item tables
 //! consumed by both `JISHYN` and standalone FX plugins (`crates/plugins/*`).
 
+use crate::controls::EnumDropdownCategory;
 use jishyn_dsp::{DistortionMode, FilterMode, FxFilterSlope};
 use nih_plug::prelude::Enum;
 
@@ -58,20 +59,60 @@ impl From<DistortionModeParam> for DistortionMode {
 }
 
 pub const MB_DIST_MODE_ITEMS: &[(&str, DistortionModeParam)] = &[
-    ("Tube", DistortionModeParam::Tube),
-    ("Mech", DistortionModeParam::Mech),
-    ("Sine", DistortionModeParam::Sine),
-    ("Crush", DistortionModeParam::Crush),
     ("Classic A", DistortionModeParam::ClassicA),
     ("Classic B", DistortionModeParam::ClassicB),
     ("Classic C", DistortionModeParam::ClassicC),
+    ("Hard Clip", DistortionModeParam::HardClip),
+    ("Tube", DistortionModeParam::Tube),
     ("Diode A", DistortionModeParam::DiodeA),
     ("Diode B", DistortionModeParam::DiodeB),
+    ("Mech", DistortionModeParam::Mech),
+    ("Sine", DistortionModeParam::Sine),
     ("Linear Fold", DistortionModeParam::LinearFold),
     ("Sine Fold", DistortionModeParam::SineFold),
-    ("Hard Clip", DistortionModeParam::HardClip),
+    ("Crush", DistortionModeParam::Crush),
     ("Half Rect", DistortionModeParam::HalfRectify),
     ("Full Rect", DistortionModeParam::FullRectify),
+];
+
+pub const DISTORTION_MODE_CATEGORIES: &[EnumDropdownCategory<DistortionModeParam>] = &[
+    EnumDropdownCategory {
+        name: "CLASSIC",
+        items: &[
+            ("Classic A", DistortionModeParam::ClassicA),
+            ("Classic B", DistortionModeParam::ClassicB),
+            ("Classic C", DistortionModeParam::ClassicC),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "CLIP",
+        items: &[("Hard Clip", DistortionModeParam::HardClip)],
+    },
+    EnumDropdownCategory {
+        name: "ANALOG",
+        items: &[
+            ("Tube", DistortionModeParam::Tube),
+            ("Diode A", DistortionModeParam::DiodeA),
+            ("Diode B", DistortionModeParam::DiodeB),
+            ("Mech", DistortionModeParam::Mech),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "FOLD",
+        items: &[
+            ("Sine", DistortionModeParam::Sine),
+            ("Linear Fold", DistortionModeParam::LinearFold),
+            ("Sine Fold", DistortionModeParam::SineFold),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "DIGITAL",
+        items: &[
+            ("Crush", DistortionModeParam::Crush),
+            ("Half Rect", DistortionModeParam::HalfRectify),
+            ("Full Rect", DistortionModeParam::FullRectify),
+        ],
+    },
 ];
 
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,12 +216,45 @@ pub const FX_FILTER_MODE_ITEMS: &[(&str, FilterModeParam)] = &[
     ("Scream", FilterModeParam::Scream),
     ("Daft", FilterModeParam::Daft),
     ("Comb", FilterModeParam::Comb),
+    ("LP + Peak", FilterModeParam::LpPeak),
+    ("LP + Notch", FilterModeParam::LpNotch),
     ("HP + Peak", FilterModeParam::HpPeak),
     ("HP + Notch", FilterModeParam::HpNotch),
-    ("LP + Notch", FilterModeParam::LpNotch),
-    ("LP + Peak", FilterModeParam::LpPeak),
     ("Peak + Peak", FilterModeParam::PeakPeak),
     ("Notch + Notch", FilterModeParam::NotchNotch),
+];
+
+pub const FX_FILTER_MODE_CATEGORIES: &[EnumDropdownCategory<FilterModeParam>] = &[
+    EnumDropdownCategory {
+        name: "BASIC",
+        items: &[
+            ("LP", FilterModeParam::Lp),
+            ("BP", FilterModeParam::Bp),
+            ("HP", FilterModeParam::Hp),
+            ("Notch", FilterModeParam::Notch),
+            ("Bandreject", FilterModeParam::Bandreject),
+            ("Peak", FilterModeParam::Peak),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "SPECIAL",
+        items: &[
+            ("Scream", FilterModeParam::Scream),
+            ("Daft", FilterModeParam::Daft),
+            ("Comb", FilterModeParam::Comb),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "MULTI",
+        items: &[
+            ("LP + Peak", FilterModeParam::LpPeak),
+            ("LP + Notch", FilterModeParam::LpNotch),
+            ("HP + Peak", FilterModeParam::HpPeak),
+            ("HP + Notch", FilterModeParam::HpNotch),
+            ("Peak + Peak", FilterModeParam::PeakPeak),
+            ("Notch + Notch", FilterModeParam::NotchNotch),
+        ],
+    },
 ];
 
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,3 +292,44 @@ pub const FX_FILTER_SLOPE_ITEMS: &[(&str, FxFilterSlopeParam)] = &[
     ("24 dB", FxFilterSlopeParam::Db24),
     ("48 dB", FxFilterSlopeParam::Db48),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_categories_match_items<E: Enum + Copy + PartialEq + std::fmt::Debug>(
+        trigger_items: &[(&str, E)],
+        categories: &[EnumDropdownCategory<E>],
+        expected_len: usize,
+    ) {
+        let mut flat: Vec<(&str, E)> = Vec::new();
+        let mut seen: Vec<E> = Vec::new();
+        for cat in categories {
+            assert!(!cat.items.is_empty(), "Empty category: {}", cat.name);
+            for &(lbl, val) in cat.items {
+                assert!(
+                    !seen.contains(&val),
+                    "Duplicate variant {val:?} in category {}",
+                    cat.name
+                );
+                seen.push(val);
+                flat.push((lbl, val));
+            }
+        }
+        assert_eq!(seen.len(), expected_len, "Missing variants in categories");
+        assert_eq!(
+            flat, trigger_items,
+            "Category flattened order must match trigger_items 1:1"
+        );
+    }
+
+    #[test]
+    fn distortion_categories_complete_and_ordered() {
+        assert_categories_match_items(MB_DIST_MODE_ITEMS, DISTORTION_MODE_CATEGORIES, 14);
+    }
+
+    #[test]
+    fn filter_categories_complete_and_ordered() {
+        assert_categories_match_items(FX_FILTER_MODE_ITEMS, FX_FILTER_MODE_CATEGORIES, 15);
+    }
+}

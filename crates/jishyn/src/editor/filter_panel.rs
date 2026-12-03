@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use jishyn_dsp::mod_matrix::ModDestination;
-use jishyn_ui::fx_units::FX_FILTER_MODE_ITEMS;
+use jishyn_ui::fx_units::{FX_FILTER_MODE_CATEGORIES, FX_FILTER_MODE_ITEMS};
 use nih_plug::prelude::{GuiContext, Param};
 use nih_plug_vizia::vizia::prelude::*;
 use nih_plug_vizia::vizia::vg;
@@ -12,7 +12,8 @@ use nih_plug_vizia::widgets::param_base::ParamWidgetBase;
 use nih_plug_vizia::widgets::RawParamEvent;
 
 use super::controls::{
-    bold_label, build_enum_dropdown, build_enum_dropdown_with_override, build_flex_knob_cell_mod_dim,
+    bold_label, build_enum_dropdown_with_override, build_flex_knob_cell_mod_dim,
+    build_sectioned_enum_dropdown,
 };
 use super::mod_bar::ModUiState;
 use super::scope::{
@@ -359,12 +360,14 @@ pub(super) fn build_filter_panel(
                 .width(Pixels(tokens::FILTER_LED_W))
                 .height(Pixels(tokens::HEADER_STRIP_H));
 
-                build_enum_dropdown(
+                build_sectioned_enum_dropdown(
                     cx,
                     params.clone(),
                     gui_context.clone(),
                     move |p| &p.filters[filter_idx].mode,
                     FX_FILTER_MODE_ITEMS,
+                    &[],
+                    FX_FILTER_MODE_CATEGORIES,
                 )
                 .width(Stretch(1.0))
                 .height(Pixels(tokens::HEADER_STRIP_H));

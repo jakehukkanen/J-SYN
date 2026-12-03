@@ -8,7 +8,7 @@ use jishyn_dsp::{mb_ordered_xover_hz, FxType};
 use nih_plug::prelude::{BoolParam, EnumParam, FloatParam, GuiContext, ParamSetter};
 use nih_plug_vizia::vizia::prelude::*;
 
-use crate::controls::{bold_label, build_enum_dropdown};
+use crate::controls::{bold_label, build_sectioned_enum_dropdown};
 use crate::scopes::{
     FxSlotScopeSnapshot, FxSlotVisualizer, MultibandXoverDragOverlay, MultibandXoverHost,
 };
@@ -16,7 +16,7 @@ use crate::shell::{ModUiHost, UiKitEvent};
 use crate::tokens;
 use crate::widgets::{KnobDimExt, LedToggleSwitch, RotaryKnob, ValueFormatter};
 
-use super::params::{DistortionModeParam, MB_DIST_MODE_ITEMS};
+use super::params::{DistortionModeParam, DISTORTION_MODE_CATEGORIES, MB_DIST_MODE_ITEMS};
 use super::{format_fx_slot_param_value, format_hz, fx_slot_param_label, mb_band_default_norm};
 
 /// Parameter projection trait for the shared `MB Dist` FX Unit view.
@@ -421,13 +421,15 @@ pub fn build_multiband_dist_fx_unit_body<L, R, Params, U, FScope>(
                         .top(Stretch(1.0))
                         .bottom(Stretch(1.0));
 
-                        build_enum_dropdown(
+                        build_sectioned_enum_dropdown(
                             cx,
                             lens_row,
                             p_row,
                             g_row,
                             move |p: &Arc<Params>| unit_params.band_mode(p, band),
                             MB_DIST_MODE_ITEMS,
+                            &[],
+                            DISTORTION_MODE_CATEGORIES,
                         )
                         .width(Stretch(1.0))
                         .height(Pixels(tokens::CONTROL_H));

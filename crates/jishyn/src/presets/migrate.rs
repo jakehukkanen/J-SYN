@@ -477,6 +477,22 @@ pub(super) fn resolve_patch_param_norm(patch: &JishynPatch, id: &str, ptr: Param
                         return if norm >= 0.5 { 1.0 } else { 0.0 };
                     }
                 }
+                if let Some(suffix) = id.strip_prefix("ins_enabled_") {
+                    let mode_id = format!("ins_mode_{suffix}");
+                    if let Some(name) = patch.enum_names.get(&mode_id) {
+                        if !name.eq_ignore_ascii_case("Off") {
+                            return 1.0;
+                        }
+                    } else if let Some(&plain) = patch.plain_params.get(&mode_id) {
+                        if plain.is_finite() && plain >= 0.5 {
+                            return 1.0;
+                        }
+                    } else if let Some(&norm) = patch.params.get(&mode_id) {
+                        if norm.is_finite() && norm > 1e-4 {
+                            return 1.0;
+                        }
+                    }
+                }
                 ptr.default_normalized_value()
             }
         }

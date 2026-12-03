@@ -45,7 +45,7 @@ impl JMbDistBandParams {
         Self {
             enabled: BoolParam::new(format!("{band_label} On"), true),
             solo: BoolParam::new(format!("{band_label} Solo"), false),
-            mode: EnumParam::new(format!("{band_label} Mode"), DistortionModeParam::Tube),
+            mode: EnumParam::new(format!("{band_label} Mode"), DistortionModeParam::ClassicA),
             drive: fx_slot_float_param(
                 format!("{band_label} Drive"),
                 0.30,
@@ -330,6 +330,9 @@ mod tests {
     #[test]
     fn all_plugin_parameter_ids_are_unique() {
         let params = JMbDistParams::default();
+        assert_eq!(params.low_band.mode.value(), DistortionModeParam::ClassicA);
+        assert_eq!(params.mid_band.mode.value(), DistortionModeParam::ClassicA);
+        assert_eq!(params.high_band.mode.value(), DistortionModeParam::ClassicA);
         let param_map = params.param_map();
         let mut seen = HashSet::new();
         for (id, _, _) in param_map {

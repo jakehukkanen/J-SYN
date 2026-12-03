@@ -101,8 +101,8 @@ pub struct InsertParams {
 impl Default for InsertParams {
     fn default() -> Self {
         Self {
-            enabled: true,
-            mode: InsertMode::Off,
+            enabled: false,
+            mode: InsertMode::ClassicA,
             position: InsertPosition::BetweenFilters,
             drive: 0.25,
             mix: 1.0,

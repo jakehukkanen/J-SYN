@@ -8,11 +8,11 @@ use crate::filter::fast_tanh;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DistortionMode {
-    #[default]
     Tube = 0,
     Mech = 1,
     Sine = 2,
     Crush = 3,
+    #[default]
     ClassicA = 4,
     ClassicB = 5,
     ClassicC = 6,

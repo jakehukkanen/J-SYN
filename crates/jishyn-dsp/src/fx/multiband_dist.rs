@@ -85,7 +85,7 @@ pub struct MbDistBandParams {
 impl Default for MbDistBandParams {
     fn default() -> Self {
         Self {
-            mode: DistortionMode::Tube,
+            mode: DistortionMode::ClassicA,
             enabled: true,
             solo: false,
             drive: 0.30,

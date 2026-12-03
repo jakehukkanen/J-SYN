@@ -73,7 +73,7 @@ impl Default for FxSlotScopeSnapshot {
             tube_res_filter_enabled: true,
             utility_inv_l: false,
             utility_inv_r: false,
-            distortion_mode: DistortionMode::Tube,
+            distortion_mode: DistortionMode::ClassicA,
             dirty_lfo: false,
             mb_xover_p1: MB_XOVER_LOW_DEFAULT_NORM,
             mb_xover_p2: MB_XOVER_HIGH_DEFAULT_NORM,
