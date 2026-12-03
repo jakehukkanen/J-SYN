@@ -51,6 +51,12 @@ impl DcBlocker {
     }
 
     #[inline]
+    pub fn is_settled(&self) -> bool {
+        self.x_prev_l.abs().max(self.x_prev_r.abs()) < 1e-7
+            && self.y_prev_l.abs().max(self.y_prev_r.abs()) < 1e-7
+    }
+
+    #[inline]
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
         let xl = if l.is_finite() { l as f64 } else { 0.0 };
         let xr = if r.is_finite() { r as f64 } else { 0.0 };

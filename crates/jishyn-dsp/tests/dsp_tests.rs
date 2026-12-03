@@ -3460,6 +3460,7 @@ fn fx_limiter_lookahead_scurve_transient_clipping_and_modulation() {
     p_mod.buses[0].slots[0].enabled = true;
     p_mod.buses[0].slots[0].params = [0.0, 1.0, 0.5, 1.0];
     p_mod.buses[0].slots[0].eq_params = FxSlotParams::default_eq_params_for_type(FxType::Limiter);
+    p_mod.buses[0].slots[0].limiter_dc_block = false;
     rack_mod.prepare_for_params(&p_mod);
     for n in 0..1024 {
         let x = 0.1 * (2.0 * std::f32::consts::PI * 440.0 * n as f32 / sr).sin();
@@ -5005,4 +5006,30 @@ fn issue_68_global_defaults_and_limiter_clipper_dc_block_and_calibration() {
     let c_mean_off = (c_sum_off / measure as f32).abs();
     assert!(c_mean_on < 0.01, "Expected Clipper DC blocker to remove DC offset, got mean={c_mean_on}");
     assert!(c_mean_off > 0.1, "Expected Clipper with dc_block=false to pass DC offset, got mean={c_mean_off}");
+
+    // 5. Idle sleep must not freeze DcBlocker state: after DC-biased signal stops and runs
+    //    through silence, waking up with a small 0.01 input must not emit a stale DC thump.
+    let mut lim_wake = LimiterStereo::new(sr);
+    let mut clip_wake = JSatClipperStereo::new(sr);
+    let p_unity = [0.0, 1.0, 0.0, 1.0]; // 0 dB gain/drive, 0 dB ceil, 0 ms lookahead, 100% mix
+    for _ in 0..24_000 {
+        let _ = lim_wake.process(0.5, 0.5, p_unity, eq_lim, false, true);
+        let _ = clip_wake.process(0.5, 0.5, p_unity, true, true);
+    }
+    // Run enough silence for the ~2.5 Hz DC blocker tail to settle (2 s = 96,000 samples)
+    // plus past idle thresholds (128 / 768).
+    for _ in 0..96_000 {
+        let _ = lim_wake.process(0.0, 0.0, p_unity, eq_lim, false, true);
+        let _ = clip_wake.process(0.0, 0.0, p_unity, true, true);
+    }
+    let (lim_w_l, lim_w_r, _) = lim_wake.process(0.01, 0.01, p_unity, eq_lim, false, true);
+    let (clip_w_l, clip_w_r, _) = clip_wake.process(0.01, 0.01, p_unity, true, true);
+    assert!(
+        lim_w_l.abs() < 0.02 && lim_w_r.abs() < 0.02,
+        "Limiter emitted stale DC thump on wakeup: l={lim_w_l}, r={lim_w_r}"
+    );
+    assert!(
+        clip_w_l.abs() < 0.02 && clip_w_r.abs() < 0.02,
+        "Clipper emitted stale DC thump on wakeup: l={clip_w_l}, r={clip_w_r}"
+    );
 }

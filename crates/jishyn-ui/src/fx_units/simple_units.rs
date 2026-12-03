@@ -113,7 +113,7 @@ pub trait ClipperUnitParams<Params: 'static>: Copy + Send + Sync + 'static {
     fn param<'a>(&self, p: &'a Params, idx: usize) -> &'a FloatParam;
 }
 
-/// Shared `Clipper` FX Unit body (`ZStack` scope + top-left `PCM` toggle pill + `2×2` knob grid).
+/// Shared `Clipper` FX Unit body (`ZStack` scope + top-left `PCM` & top-right `DC` pills + `2×2` knob grid).
 #[allow(clippy::too_many_arguments)]
 pub fn build_clipper_fx_unit_body<L, Params, U, FScope>(
     cx: &mut Context,

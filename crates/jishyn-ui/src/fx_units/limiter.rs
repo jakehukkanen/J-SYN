@@ -59,7 +59,7 @@ pub fn build_limiter_fx_unit_body<L, R, Params, U, FScope>(
     let host_grid = tab_host;
 
     VStack::new(cx, move |cx| {
-        // 1. 80 px scope ZStack with top-left TP (True Peak) pill
+        // 1. 80 px scope ZStack with top-left TP (True Peak) and top-right DC pills
         ZStack::new(cx, move |cx| {
             FxSlotVisualizer::new(cx, scope_provider)
                 .hoverable(false)

@@ -185,7 +185,11 @@ impl LimiterStereo {
         true_peak: bool,
         dc_block: bool,
     ) -> (f32, f32, f32) {
-        if track_idle(&mut self.idle_samples, in_l, in_r) && self.idle_samples > 768 {
+        if track_idle(&mut self.idle_samples, in_l, in_r)
+            && self.idle_samples > 768
+            && (!dc_block || self.dc_blocker.is_settled())
+        {
+            self.dc_blocker.reset();
             return (0.0, 0.0, 0.0);
         }
 

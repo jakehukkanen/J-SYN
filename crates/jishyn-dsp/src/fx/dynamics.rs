@@ -441,7 +441,11 @@ impl JSatClipperStereo {
         pcm_clip: bool,
         dc_block: bool,
     ) -> (f32, f32, f32) {
-        if track_idle(&mut self.idle_samples, in_l, in_r) && self.idle_samples > 128 {
+        if track_idle(&mut self.idle_samples, in_l, in_r)
+            && self.idle_samples > 128
+            && (!dc_block || self.dc_blocker.is_settled())
+        {
+            self.dc_blocker.reset();
             return (0.0, 0.0, 0.0);
         }
 
