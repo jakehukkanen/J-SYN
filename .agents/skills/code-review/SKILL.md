@@ -3,7 +3,7 @@ name: code-review
 description: >-
   Perform an adversarial code review of a JISHYN pull request, branch, or commit
   against AGENTS.md, .github/copilot-instructions.md, and docs/FX_UNIT_SPEC.md,
-  and post notable findings to the PR via the gh CLI. Use when the user invokes
+  and post the review (findings or LGTM) to the PR via the gh CLI. Use when the user invokes
   /code-review or asks for an adversarial review of a PR or branch.
 ---
 
@@ -17,7 +17,7 @@ Supports flexible natural arguments after `/code-review`:
 - `/code-review #39` or `/code-review pr 39` — review PR `#39`.
 - `/code-review <target> [focus] [mode]`:
   - **Focus (optional):** `dsp` (RT audio safety, math/clamps, sample-rate invariance), `ui` (Vizia/femtovg, tokens, widget math, FX Unit spec), `presets` (IDs, enum migrations, v1/v2 roundtrips). Defaults to full review.
-  - **Mode (optional):** `local` / `--no-post` (chat summary only, do not post to GitHub), `fix` (also propose/apply fixes after review). Defaults to posting a `gh pr comment` whenever any findings exist (including polish or maintainability items).
+  - **Mode (optional):** `local` / `--no-post` (chat summary only, do not post to GitHub), `fix` (also propose/apply fixes after review). Defaults to always posting a `gh pr comment` on open PRs (both findings and LGTM).
 
 ---
 
@@ -50,5 +50,5 @@ Supports flexible natural arguments after `/code-review`:
 
 4. **Report & Post Findings:**
    - Classify each verified issue as **Blocking** (with exact `file:line`, concrete failure scenario/math, and minimal fix) or **Maintainability / Non-Blocking**.
-   - If reviewing an open PR and **any** findings exist — including **Maintainability / Non-Blocking** polish or maintainability-burden items to fix — always post a concise markdown comment via `gh pr comment <N> --body ...` (unless `local` / `--no-post` was requested) and return the comment URL.
-   - Only skip posting when there are zero findings at all (neither Blocking nor Maintainability/polish), stating what was verified (RT safety, presets, UI/DSP parity, tests) unless the user asks for an explicit LGTM comment.
+   - When reviewing an open PR, **always** post a concise markdown comment via `gh pr comment <N> --body ...` (unless `local` / `--no-post` was requested) and return the comment URL — including when there are zero findings.
+   - When there are zero findings (neither Blocking nor Maintainability/polish), post a concise LGTM comment summarizing what was verified (RT safety, presets, UI/DSP parity, tests).
