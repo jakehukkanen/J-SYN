@@ -308,6 +308,7 @@ impl OscShapeSlotState {
         x: f32,
         amount: f32,
         engine_mode: EngineMode,
+        sample_rate: f32,
     ) -> f32 {
         if mode != self.last_mode {
             self.reset();
@@ -318,10 +319,11 @@ impl OscShapeSlotState {
         }
         let d = amount.clamp(0.0, 1.0);
         if d <= 1e-5 {
-            self.primed[u] = false;
+            self.reset_unison(u);
             return x;
         }
         if engine_mode == EngineMode::Vintage2007 && mode != WarpMode::Bitcrush {
+            self.reset_unison(u);
             return evaluate_osc_shape(mode, x, d);
         }
 
@@ -394,7 +396,8 @@ impl OscShapeSlotState {
                 self.eval_adaa1(u, x as f64 * g, f64::sin, |v| -v.cos())
             }
             WarpMode::Bitcrush => {
-                let step = 1.0 / (1.0 + d * d * 31.0);
+                let sr = sample_rate.max(1000.0);
+                let step = ((48_000.0 / sr) / (1.0 + d * d * 31.0)).min(1.0);
                 let levels = 2.0_f32.powf(11.0 - d * 8.5);
                 self.crush_phase[u] += step;
                 if self.crush_phase[u] >= 1.0 {
@@ -466,11 +469,11 @@ impl OscillatorState {
     /// - When `retrig` is `false`: keeps phases free-running and offsets each unison voice using
     ///   `xorshift32` in `[0.0, 1.0)` so chords/unison voices have natural phase randomization.
     pub fn on_note_on(&mut self, retrig: bool, rng_state: &mut u32) {
+        self.reset_shape_state();
         if retrig {
             self.fb_lp_state = [0.0; 2];
             self.fb_dc_x1 = 0.0;
             self.fb_dc_y1 = 0.0;
-            self.reset_shape_state();
             self.phases[0] = 0.0;
             for (i, phase) in self.phases.iter_mut().enumerate().skip(1) {
                 // Deterministic symmetric unison phase spread around 0.0
@@ -623,7 +626,14 @@ impl OscillatorState {
                 if mode.is_rm() {
                     sample *= rm_gain;
                 } else if mode.is_shape() {
-                    sample = self.shape_state[s].process_sample(u, mode, sample, amt, engine_mode);
+                    sample = self.shape_state[s].process_sample(
+                        u,
+                        mode,
+                        sample,
+                        amt,
+                        engine_mode,
+                        sr,
+                    );
                 }
             }
 

@@ -4843,3 +4843,88 @@ fn osc_waveshaper_hq_adaa_reduces_high_freq_aliasing() {
         );
     }
 }
+
+#[test]
+fn osc_bitcrush_sample_rate_invariant_and_shaper_state_resets() {
+    use jishyn_dsp::{EngineMode, FactoryWavetable, OscParams, OscillatorState, WarpMode, WavetableBank};
+
+    let bank = WavetableBank::new();
+    let wt = bank.factory_table(FactoryWavetable::BasicShapes);
+
+    // 1. Bitcrush sample-rate invariance: 100 ms at 48 kHz vs 96 kHz yields matching S&H transitions.
+    let count_transitions = |sr: f32| -> usize {
+        let mut osc = OscillatorState::new();
+        let p = OscParams {
+            enabled: true,
+            wt_pos: 0.25, // sine
+            warp1_mode: WarpMode::Bitcrush,
+            warp1_amount: 1.0,
+            level: 1.0,
+            ..Default::default()
+        };
+        let n = (sr * 0.1).round() as usize;
+        let mut prev = 0.0_f32;
+        let mut transitions = 0usize;
+        for i in 0..n {
+            let (x, _, _) = osc.process_sample(0, &p, wt, 220.0, sr, EngineMode::Hq, [0.0; 2], [false; 2]);
+            if i > 0 && (x - prev).abs() > 1e-6 {
+                transitions += 1;
+            }
+            prev = x;
+        }
+        transitions
+    };
+    let t48 = count_transitions(48_000.0);
+    let t96 = count_transitions(96_000.0);
+    assert!(
+        t48.abs_diff(t96) <= 2,
+        "Expected Bitcrush S&H transition count to be sample-rate invariant: 48k={t48} vs 96k={t96}"
+    );
+
+    // 2. 0% bypass and Hq -> Vintage2007 -> Hq reset stale Bitcrush/ADAA state cleanly.
+    let mut osc = OscillatorState::new();
+    let mut p = OscParams {
+        enabled: true,
+        wt_pos: 0.25,
+        phase_offset: 0.25,
+        warp1_mode: WarpMode::Bitcrush,
+        warp1_amount: 1.0,
+        level: 1.0,
+        ..Default::default()
+    };
+    let _ = osc.process_sample(0, &p, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    // Drop to 0% bypass -> must reset crush_phase[0] = 1.0 and crush_hold[0] = 0.0
+    p.warp1_amount = 0.0;
+    let _ = osc.process_sample(0, &p, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    // Jump back to 100%: sample 0 must immediately capture fresh input, not stale hold
+    p.warp1_amount = 1.0;
+    let (fresh, _, _) =
+        osc.process_sample(0, &p, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    assert!(fresh.is_finite() && fresh.abs() > 0.1);
+
+    // 3. on_note_on(retrig = false) clears shaper state so a reused voice doesn't leak prior note.
+    let mut rng = 0x1234_5678_u32;
+    let mut osc_a = OscillatorState::new();
+    let p_fold = OscParams {
+        enabled: true,
+        wt_pos: 0.25,
+        warp1_mode: WarpMode::LinearFold,
+        warp1_amount: 0.85,
+        level: 1.0,
+        ..Default::default()
+    };
+    for _ in 0..32 {
+        let _ = osc_a.process_sample(0, &p_fold, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    }
+    osc_a.on_note_on(false, &mut rng);
+    let mut osc_b = OscillatorState::new();
+    osc_b.phases = osc_a.phases;
+    let (ra, _, _) =
+        osc_a.process_sample(0, &p_fold, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    let (rb, _, _) =
+        osc_b.process_sample(0, &p_fold, wt, 220.0, 48_000.0, EngineMode::Hq, [0.0; 2], [false; 2]);
+    assert!(
+        (ra - rb).abs() < 1e-6,
+        "Expected on_note_on(retrig = false) to start with clean shaper state: {ra} vs {rb}"
+    );
+}
