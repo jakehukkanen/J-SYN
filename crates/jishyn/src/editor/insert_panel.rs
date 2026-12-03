@@ -6,7 +6,10 @@ use jishyn_dsp::mod_matrix::ModDestination;
 use nih_plug::prelude::GuiContext;
 use nih_plug_vizia::vizia::prelude::*;
 
-use super::controls::{build_enum_dropdown, build_flex_knob_cell_mod_dim};
+use super::controls::{
+    build_enum_dropdown, build_flex_knob_cell_mod_dim, build_sectioned_enum_dropdown,
+    EnumDropdownCategory,
+};
 use super::fx_scopes::InsertTransferScope;
 use super::mod_bar::ModUiState;
 use super::tokens;
@@ -35,24 +38,73 @@ fn insert_slot_check(slot_idx: usize) -> fn(&JishynPluginParams) -> bool {
 
 pub(super) const INSERT_MODE_ITEMS: &[(&str, InsertModeParam)] = &[
     ("Off", InsertModeParam::Off),
-    ("Tube", InsertModeParam::Tube),
-    ("Mech", InsertModeParam::Mech),
-    ("T -> M", InsertModeParam::TubeToMech),
-    ("M -> T", InsertModeParam::MechToTube),
-    ("Sine", InsertModeParam::SineShaper),
-    ("Parabolic", InsertModeParam::Parabolic),
-    ("Soft Clip", InsertModeParam::SoftClip),
-    ("Crush", InsertModeParam::Bitcrush),
     ("Classic A", InsertModeParam::ClassicA),
     ("Classic B", InsertModeParam::ClassicB),
     ("Classic C", InsertModeParam::ClassicC),
+    ("Soft Clip", InsertModeParam::SoftClip),
+    ("Hard Clip", InsertModeParam::HardClip),
+    ("Tube", InsertModeParam::Tube),
     ("Diode A", InsertModeParam::DiodeA),
     ("Diode B", InsertModeParam::DiodeB),
+    ("Mech", InsertModeParam::Mech),
+    ("T -> M", InsertModeParam::TubeToMech),
+    ("M -> T", InsertModeParam::MechToTube),
+    ("Parabolic", InsertModeParam::Parabolic),
+    ("Sine", InsertModeParam::SineShaper),
     ("Lin Fold", InsertModeParam::LinearFold),
     ("Sin Fold", InsertModeParam::SineFold),
-    ("Hard Clip", InsertModeParam::HardClip),
+    ("Crush", InsertModeParam::Bitcrush),
     ("Half Rect", InsertModeParam::HalfRectify),
     ("Full Rect", InsertModeParam::FullRectify),
+];
+
+pub(super) const INSERT_MODE_ROOT_ITEMS: &[(&str, InsertModeParam)] =
+    &[("Off", InsertModeParam::Off)];
+
+pub(super) const INSERT_MODE_CATEGORIES: &[EnumDropdownCategory<InsertModeParam>] = &[
+    EnumDropdownCategory {
+        name: "CLASSIC",
+        items: &[
+            ("Classic A", InsertModeParam::ClassicA),
+            ("Classic B", InsertModeParam::ClassicB),
+            ("Classic C", InsertModeParam::ClassicC),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "CLIP",
+        items: &[
+            ("Soft Clip", InsertModeParam::SoftClip),
+            ("Hard Clip", InsertModeParam::HardClip),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "ANALOG",
+        items: &[
+            ("Tube", InsertModeParam::Tube),
+            ("Diode A", InsertModeParam::DiodeA),
+            ("Diode B", InsertModeParam::DiodeB),
+            ("Mech", InsertModeParam::Mech),
+            ("T -> M", InsertModeParam::TubeToMech),
+            ("M -> T", InsertModeParam::MechToTube),
+            ("Parabolic", InsertModeParam::Parabolic),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "FOLD",
+        items: &[
+            ("Sine", InsertModeParam::SineShaper),
+            ("Lin Fold", InsertModeParam::LinearFold),
+            ("Sin Fold", InsertModeParam::SineFold),
+        ],
+    },
+    EnumDropdownCategory {
+        name: "DIGITAL",
+        items: &[
+            ("Crush", InsertModeParam::Bitcrush),
+            ("Half Rect", InsertModeParam::HalfRectify),
+            ("Full Rect", InsertModeParam::FullRectify),
+        ],
+    },
 ];
 
 pub(super) const INSERT_POS_ITEMS: &[(&str, InsertPosParam)] = &[
@@ -89,12 +141,14 @@ fn build_insert_card(
                 .width(Pixels(tokens::INSERT_LED_W))
                 .height(Pixels(tokens::HEADER_STRIP_H));
 
-                build_enum_dropdown(
+                build_sectioned_enum_dropdown(
                     cx,
                     p_hdr.clone(),
                     g_hdr.clone(),
                     move |p| &p.routing.inserts[slot_idx].mode,
                     INSERT_MODE_ITEMS,
+                    INSERT_MODE_ROOT_ITEMS,
+                    INSERT_MODE_CATEGORIES,
                 )
                 .width(Stretch(1.0))
                 .height(Pixels(tokens::HEADER_STRIP_H));
@@ -195,4 +249,30 @@ pub(super) fn build_insert_panel(
     .col_between(Pixels(tokens::SPACE_MD))
     .width(Stretch(1.0))
     .height(Pixels(tokens::INSERT_SECTION_H));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insert_categories_complete_and_ordered() {
+        let mut flat: Vec<(&str, InsertModeParam)> = INSERT_MODE_ROOT_ITEMS.to_vec();
+        let mut seen: Vec<InsertModeParam> =
+            INSERT_MODE_ROOT_ITEMS.iter().map(|&(_, v)| v).collect();
+        for cat in INSERT_MODE_CATEGORIES {
+            assert!(!cat.items.is_empty(), "Empty category: {}", cat.name);
+            for &(lbl, val) in cat.items {
+                assert!(
+                    !seen.contains(&val),
+                    "Duplicate InsertModeParam variant {val:?} in {}",
+                    cat.name
+                );
+                seen.push(val);
+                flat.push((lbl, val));
+            }
+        }
+        assert_eq!(seen.len(), 19);
+        assert_eq!(flat, INSERT_MODE_ITEMS);
+    }
 }

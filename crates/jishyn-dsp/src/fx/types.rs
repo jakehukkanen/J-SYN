@@ -190,7 +190,7 @@ pub struct FxSlotParams {
     pub limiter_true_peak: bool,
     /// Enable secondary 1x non-oversampled PCM peak-catching clipper stage (default `true`).
     pub clipper_pcm: bool,
-    /// Master Distortion waveshaping algorithm (default `DistortionMode::Tube`).
+    /// Master Distortion waveshaping algorithm (default `DistortionMode::ClassicA`).
     pub distortion_mode: DistortionMode,
     /// Per-band parameters (`[Low, Mid, High]`) for `FxType::MultibandDist`.
     pub mb_bands: [MbDistBandParams; 3],
@@ -213,9 +213,9 @@ impl Default for FxSlotParams {
             utility_inv_r: false,
             limiter_true_peak: false,
             clipper_pcm: true,
-            distortion_mode: DistortionMode::Tube,
+            distortion_mode: DistortionMode::ClassicA,
             mb_bands: [MbDistBandParams {
-                mode: DistortionMode::Tube,
+                mode: DistortionMode::ClassicA,
                 enabled: true,
                 solo: false,
                 drive: 0.30,
@@ -307,9 +307,9 @@ impl FxSlotParams {
             utility_inv_r: false,
             limiter_true_peak: false,
             clipper_pcm: true,
-            distortion_mode: DistortionMode::Tube,
+            distortion_mode: DistortionMode::ClassicA,
             mb_bands: [MbDistBandParams {
-                mode: DistortionMode::Tube,
+                mode: DistortionMode::ClassicA,
                 enabled: true,
                 solo: false,
                 drive: 0.30,

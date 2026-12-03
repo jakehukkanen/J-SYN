@@ -421,8 +421,8 @@ impl InsertSlotPluginParams {
             InsertPosParam::PostFilter
         };
         Self {
-            enabled: BoolParam::new("Insert Enabled", true),
-            mode: EnumParam::new("Insert Mode", InsertModeParam::Off),
+            enabled: BoolParam::new("Insert Enabled", false),
+            mode: EnumParam::new("Insert Mode", InsertModeParam::ClassicA),
             position: EnumParam::new("Insert Position", default_pos),
             drive: percentage_param("Insert Drive", 0.25),
             mix: percentage_param("Insert Mix", 1.0),

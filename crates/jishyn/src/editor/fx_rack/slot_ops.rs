@@ -256,7 +256,7 @@ fn write_slot_defaults_for_type(
     setter.set_parameter(&slot.diopser_stages, DiopserStagesParam::S32);
     setter.end_set_parameter(&slot.diopser_stages);
     setter.begin_set_parameter(&slot.distortion_mode);
-    setter.set_parameter(&slot.distortion_mode, DistortionModeParam::Tube);
+    setter.set_parameter(&slot.distortion_mode, DistortionModeParam::ClassicA);
     setter.end_set_parameter(&slot.distortion_mode);
     setter.begin_set_parameter(&slot.tube_res_filter_enabled);
     setter.set_parameter(&slot.tube_res_filter_enabled, true);
@@ -278,7 +278,7 @@ fn write_slot_defaults_for_type(
     setter.end_set_parameter(&slot.clipper_pcm);
     for mb in &slot.mb_bands {
         setter.begin_set_parameter(&mb.mode);
-        setter.set_parameter(&mb.mode, DistortionModeParam::Tube);
+        setter.set_parameter(&mb.mode, DistortionModeParam::ClassicA);
         setter.end_set_parameter(&mb.mode);
         setter.begin_set_parameter(&mb.enabled);
         setter.set_parameter(&mb.enabled, true);

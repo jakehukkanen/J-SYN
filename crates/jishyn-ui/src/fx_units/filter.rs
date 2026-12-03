@@ -10,7 +10,7 @@ use nih_plug::prelude::{BoolParam, EnumParam, FloatParam, GuiContext};
 use nih_plug_vizia::vizia::prelude::*;
 
 use crate::controls::{
-    bold_label, build_enum_dropdown, build_enum_dropdown_with_override,
+    bold_label, build_enum_dropdown_with_override, build_sectioned_enum_dropdown,
 };
 use crate::scopes::{FxSlotScopeSnapshot, FxSlotVisualizer};
 use crate::shell::ModUiHost;
@@ -18,7 +18,8 @@ use crate::tokens;
 use crate::widgets::{KnobDimExt, RotaryKnob, ValueFormatter};
 
 use super::params::{
-    FilterModeParam, FxFilterSlopeParam, FX_FILTER_MODE_ITEMS, FX_FILTER_SLOPE_ITEMS,
+    FilterModeParam, FxFilterSlopeParam, FX_FILTER_MODE_CATEGORIES, FX_FILTER_MODE_ITEMS,
+    FX_FILTER_SLOPE_ITEMS,
 };
 use super::{format_fx_slot_param_value, fx_slot_param_label};
 
@@ -71,13 +72,15 @@ pub fn build_filter_fx_unit_body<L, Params, U, FScope>(
 
         // 2. 20 px [Mode ▼ (Stretch)] [Slope ▼ (58 px)] context strip
         HStack::new(cx, move |cx| {
-            build_enum_dropdown(
+            build_sectioned_enum_dropdown(
                 cx,
                 lens_mode,
                 p_mode,
                 g_mode,
                 move |p: &Arc<Params>| unit_params.mode(p),
                 FX_FILTER_MODE_ITEMS,
+                &[],
+                FX_FILTER_MODE_CATEGORIES,
             )
             .width(Stretch(1.0))
             .height(Pixels(tokens::CONTROL_H));

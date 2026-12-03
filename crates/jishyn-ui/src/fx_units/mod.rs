@@ -33,7 +33,8 @@ pub use multiband_dist::{
 };
 pub use params::{
     DiopserStagesParam, DistortionModeParam, FilterModeParam, FxFilterSlopeParam,
-    DIOPSER_STAGE_ITEMS, FX_FILTER_MODE_ITEMS, FX_FILTER_SLOPE_ITEMS, MB_DIST_MODE_ITEMS,
+    DIOPSER_STAGE_ITEMS, DISTORTION_MODE_CATEGORIES, FX_FILTER_MODE_CATEGORIES,
+    FX_FILTER_MODE_ITEMS, FX_FILTER_SLOPE_ITEMS, MB_DIST_MODE_ITEMS,
 };
 pub use simple_units::{
     build_clipper_fx_unit_body, build_diopser_fx_unit_body, build_distortion_fx_unit_body,

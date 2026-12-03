@@ -10,14 +10,17 @@ use jishyn_dsp::FxType;
 use nih_plug::prelude::{BoolParam, EnumParam, FloatParam, GuiContext};
 use nih_plug_vizia::vizia::prelude::*;
 
-use crate::controls::{bold_label, build_enum_dropdown, build_prefixed_enum_dropdown};
+use crate::controls::{
+    bold_label, build_prefixed_enum_dropdown, build_sectioned_enum_dropdown,
+};
 use crate::scopes::{FxSlotScopeSnapshot, FxSlotVisualizer};
 use crate::shell::{ModUiHost, UiKitEvent};
 use crate::tokens;
 use crate::widgets::{KnobDimExt, RotaryKnob, ValueFormatter};
 
 use super::params::{
-    DiopserStagesParam, DistortionModeParam, DIOPSER_STAGE_ITEMS, MB_DIST_MODE_ITEMS,
+    DiopserStagesParam, DistortionModeParam, DIOPSER_STAGE_ITEMS, DISTORTION_MODE_CATEGORIES,
+    MB_DIST_MODE_ITEMS,
 };
 use super::{build_overlay_bool_pill, format_fx_slot_param_value, fx_slot_param_label};
 
@@ -264,13 +267,15 @@ pub fn build_distortion_fx_unit_body<L, Params, U, FScope>(
             .width(Stretch(1.0))
             .height(Pixels(scope_h));
 
-        build_enum_dropdown(
+        build_sectioned_enum_dropdown(
             cx,
             params_lens.clone(),
             params.clone(),
             gui_context,
             move |p: &Arc<Params>| unit_params.mode(p),
             MB_DIST_MODE_ITEMS,
+            &[],
+            DISTORTION_MODE_CATEGORIES,
         )
         .width(Stretch(1.0))
         .height(Pixels(tokens::CONTROL_H));

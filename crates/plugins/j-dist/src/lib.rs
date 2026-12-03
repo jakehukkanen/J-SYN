@@ -48,7 +48,7 @@ impl Default for JDistParams {
             editor_state: editor::default_state(),
             enabled: BoolParam::new("Bypass / On", true),
             stack: IntParam::new("Stack", 1, IntRange::Linear { min: 1, max: 4 }),
-            mode: EnumParam::new("Mode", DistortionModeParam::Tube),
+            mode: EnumParam::new("Mode", DistortionModeParam::ClassicA),
             bias: fx_slot_float_param("Bias", defs[0], FxType::Distortion, false, 0, 0),
             drive: fx_slot_float_param("Drive", defs[1], FxType::Distortion, false, 0, 1),
             tone: fx_slot_float_param("Tone", defs[2], FxType::Distortion, false, 0, 2),
@@ -213,6 +213,7 @@ mod tests {
     #[test]
     fn all_plugin_parameter_ids_are_unique() {
         let params = JDistParams::default();
+        assert_eq!(params.mode.value(), DistortionModeParam::ClassicA);
         let mut seen = HashSet::new();
         for (id, _, _) in params.param_map() {
             assert!(seen.insert(id.clone()), "Duplicate parameter ID: '{id}'");

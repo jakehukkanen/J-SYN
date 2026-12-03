@@ -4052,7 +4052,9 @@ fn insert_enabled_bypass_and_transfer_curve_evaluation() {
 
     let mut shaper = InsertShaperState::new();
     let mut p = InsertParams::default();
-    assert!(p.enabled);
+    assert!(!p.enabled);
+    assert_eq!(p.mode, InsertMode::ClassicA);
+    p.enabled = true;
     p.mode = InsertMode::Tube;
     p.drive = 0.85;
     p.mix = 1.0;

@@ -259,7 +259,7 @@ impl FxMbBandPluginParams {
         Self {
             enabled: BoolParam::new("Band Enabled", true),
             solo: BoolParam::new("Band Solo", false),
-            mode: EnumParam::new("Band Mode", DistortionModeParam::Tube),
+            mode: EnumParam::new("Band Mode", DistortionModeParam::ClassicA),
             drive: FloatParam::new("Band Drive", 0.30, FloatRange::Linear { min: 0.0, max: 1.0 }),
             bias: FloatParam::new("Band Bias", 0.50, FloatRange::Linear { min: 0.0, max: 1.0 }),
             level: FloatParam::new(
@@ -374,7 +374,7 @@ impl FxSlotPluginParams {
             utility_inv_r: BoolParam::new("Utility Inv R", init.utility_inv_r),
             limiter_true_peak: BoolParam::new("Limiter True Peak", init.limiter_true_peak),
             clipper_pcm: BoolParam::new("Clipper PCM", init.clipper_pcm),
-            distortion_mode: EnumParam::new("Distortion Mode", DistortionModeParam::Tube),
+            distortion_mode: EnumParam::new("Distortion Mode", DistortionModeParam::ClassicA),
             mb_bands: std::array::from_fn(|b| Box::new(FxMbBandPluginParams::new_band(b))),
         }
     }

@@ -448,6 +448,23 @@ dropdown popup {
   color: #ffd382;
 }
 
+.dropdown-section-header {
+  width: 1s;
+  height: 18px;
+  background-color: transparent;
+  child-left: 6px;
+  child-right: 6px;
+  child-top: 1s;
+  child-bottom: 1s;
+  font-size: 8.5;
+  font-weight: bold;
+  color: #f5b349;
+}
+
+.dropdown-section-item {
+  child-left: 10px;
+}
+
 .switch-label {
   font-size: 9.5;
   font-weight: bold;
