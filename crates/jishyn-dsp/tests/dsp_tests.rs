@@ -2035,6 +2035,7 @@ fn master_fx_rack_8_slots_stacking_and_modulation() {
     // 2. Series STACK 4 vs STACK 1 changes output energy and J-SAT ceiling clipping limits post peak
     let run_peak = |stack: u8, ceil_norm: f32, mod_wheel: f32| -> f32 {
         let mut p = SynthParams::default();
+        p.dc_blocker = true;
         p.fx_bus_a.slots = [FxSlotParams::default(); NUM_FX_SLOTS];
         p.fx_bus_a.slots[0] = FxSlotParams {
             fx_type: FxType::Distortion,
@@ -2049,6 +2050,7 @@ fn master_fx_rack_8_slots_stacking_and_modulation() {
             stack: 1,
             // Drive +12 dB (0.50), Ceiling configurable, Knee 0% (hard clip), Mix 100%
             params: [0.50, ceil_norm, 0.0, 1.0],
+            clipper_dc_block: false,
             ..FxSlotParams::default()
         };
         p.mod_matrix.slots[0] = ModSlot {
@@ -4082,13 +4084,13 @@ fn fx_clipper_pcm_stage_catches_oversampled_overshoots() {
     let ceil_lin = 10.0_f32.powf(ceil_db * 0.05);
 
     for knee in [0.0_f32, 0.5_f32] {
-        let mut clipper = JSatClipperStereo::new();
+        let mut clipper = JSatClipperStereo::new(48_000.0);
         let p = [0.75, ceil_norm, knee, 1.0];
         let mut max_pcm_peak = 0.0_f32;
         for i in 0..512 {
             // Sharp alternating square/impulse steps that cause Gibbs overshoot in 4x downsampling
             let s = if (i % 16) < 8 { 0.95 } else { -0.95 };
-            let (out_l, out_r, _) = clipper.process(s, -s, p, true);
+            let (out_l, out_r, _) = clipper.process(s, -s, p, true, false);
             max_pcm_peak = max_pcm_peak.max(out_l.abs()).max(out_r.abs());
         }
         assert!(
@@ -4929,4 +4931,78 @@ fn osc_bitcrush_sample_rate_invariant_and_shaper_state_resets() {
         (ra - rb).abs() < 1e-6,
         "Expected on_note_on(retrig = false) to start with clean shaper state: {ra} vs {rb}"
     );
+}
+
+#[test]
+fn issue_68_global_defaults_and_limiter_clipper_dc_block_and_calibration() {
+    use jishyn_dsp::fx::dynamics::JSatClipperStereo;
+    use jishyn_dsp::fx::limiter::{limiter_ceil_db, limiter_lookahead_ms, LimiterStereo};
+    use jishyn_dsp::{FxSlotParams, FxType};
+
+    // 1. Global DC blocker & safety limiter off by default
+    let sp = SynthParams::default();
+    assert!(!sp.dc_blocker, "SynthParams::default().dc_blocker must be false");
+    assert!(!sp.master_limiter, "SynthParams::default().master_limiter must be false");
+
+    // 2. Limiter & Clipper default calibrations
+    let lim_defs = FxSlotParams::default_params_for_type(FxType::Limiter);
+    assert!((limiter_ceil_db(lim_defs[1]) - 0.0).abs() < 1e-5);
+    assert!((limiter_lookahead_ms(lim_defs[2]) - 0.3).abs() < 1e-4);
+
+    let clip_defs = FxSlotParams::default_params_for_type(FxType::JSatClipper);
+    let clip_ceil_db = -18.0 + clip_defs[1] * 18.0;
+    assert!((clip_ceil_db - 0.0).abs() < 1e-5);
+
+    let slot_def = FxSlotParams::default();
+    assert!(slot_def.limiter_dc_block);
+    assert!(slot_def.clipper_dc_block);
+
+    // 3. LimiterStereo pre-processing DC blocker removes DC while preserving ceiling
+    let sr = 48_000.0;
+    let p_lim = [0.5, 0.75, 0.10, 1.0]; // +12 dB gain, -4.5 dB ceil
+    let eq_lim = FxSlotParams::default_eq_params_for_type(FxType::Limiter);
+    let ceil_lin = 10.0_f32.powf(limiter_ceil_db(p_lim[1]) * 0.05);
+
+    let mut lim_dc_on = LimiterStereo::new(sr);
+    let mut lim_dc_off = LimiterStereo::new(sr);
+    let mut sum_on = 0.0_f32;
+    let mut sum_off = 0.0_f32;
+    let settle = 24_000;
+    let measure = 4_000;
+    for n in 0..(settle + measure) {
+        let x = 0.5 + 0.15 * (2.0 * std::f32::consts::PI * 220.0 * n as f32 / sr).sin();
+        let (on_l, on_r, _) = lim_dc_on.process(x, x, p_lim, eq_lim, false, true);
+        let (off_l, _off_r, _) = lim_dc_off.process(x, x, p_lim, eq_lim, false, false);
+        assert!(on_l.abs() <= ceil_lin + 1e-4 && on_r.abs() <= ceil_lin + 1e-4);
+        if n >= settle {
+            sum_on += on_l;
+            sum_off += off_l;
+        }
+    }
+    let mean_on = (sum_on / measure as f32).abs();
+    let mean_off = (sum_off / measure as f32).abs();
+    assert!(mean_on < 0.01, "Expected Limiter DC blocker to remove DC offset, got mean={mean_on}");
+    assert!(mean_off > 0.1, "Expected Limiter with dc_block=false to pass DC offset, got mean={mean_off}");
+
+    // 4. JSatClipperStereo pre-processing DC blocker removes DC while preserving PCM ceiling
+    let p_clip = [0.5, 0.75, 0.0, 1.0]; // +12 dB drive, -4.5 dB ceil
+    let clip_ceil_lin = 10.0_f32.powf((-18.0 + p_clip[1] * 18.0) * 0.05);
+    let mut clip_dc_on = JSatClipperStereo::new(sr);
+    let mut clip_dc_off = JSatClipperStereo::new(sr);
+    let mut c_sum_on = 0.0_f32;
+    let mut c_sum_off = 0.0_f32;
+    for n in 0..(settle + measure) {
+        let x = 0.5 + 0.15 * (2.0 * std::f32::consts::PI * 220.0 * n as f32 / sr).sin();
+        let (on_l, on_r, _) = clip_dc_on.process(x, x, p_clip, true, true);
+        let (off_l, _off_r, _) = clip_dc_off.process(x, x, p_clip, true, false);
+        assert!(on_l.abs() <= clip_ceil_lin + 1e-5 && on_r.abs() <= clip_ceil_lin + 1e-5);
+        if n >= settle {
+            c_sum_on += on_l;
+            c_sum_off += off_l;
+        }
+    }
+    let c_mean_on = (c_sum_on / measure as f32).abs();
+    let c_mean_off = (c_sum_off / measure as f32).abs();
+    assert!(c_mean_on < 0.01, "Expected Clipper DC blocker to remove DC offset, got mean={c_mean_on}");
+    assert!(c_mean_off > 0.1, "Expected Clipper with dc_block=false to pass DC offset, got mean={c_mean_off}");
 }

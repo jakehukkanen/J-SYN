@@ -493,6 +493,20 @@ pub(super) fn resolve_patch_param_norm(patch: &JishynPatch, id: &str, ptr: Param
                         }
                     }
                 }
+                if patch.version < 6 {
+                    if id == "dc_blocker" {
+                        return 1.0;
+                    }
+                    if id.starts_with("fx_lim_dc_")
+                        || id.starts_with("bus_b_fx_lim_dc_")
+                        || id.starts_with("bus_c_fx_lim_dc_")
+                        || id.starts_with("fx_clip_dc_")
+                        || id.starts_with("bus_b_fx_clip_dc_")
+                        || id.starts_with("bus_c_fx_clip_dc_")
+                    {
+                        return 0.0;
+                    }
+                }
                 ptr.default_normalized_value()
             }
         }

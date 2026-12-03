@@ -105,10 +105,11 @@ pub(crate) fn build_2x2_knob_grid<L, Params, FEnabled, FPick>(
     .height(Auto);
 }
 
-/// Parameter projection trait for the shared `Clipper` FX Unit view (with `PCM` scope toggle).
+/// Parameter projection trait for the shared `Clipper` FX Unit view (with `PCM` and `DC` scope toggles).
 pub trait ClipperUnitParams<Params: 'static>: Copy + Send + Sync + 'static {
     fn enabled<'a>(&self, p: &'a Params) -> &'a BoolParam;
     fn pcm<'a>(&self, p: &'a Params) -> &'a BoolParam;
+    fn dc_block<'a>(&self, p: &'a Params) -> &'a BoolParam;
     fn param<'a>(&self, p: &'a Params, idx: usize) -> &'a FloatParam;
 }
 
@@ -145,14 +146,23 @@ pub fn build_clipper_fx_unit_body<L, Params, U, FScope>(
             HStack::new(cx, move |cx| {
                 build_overlay_bool_pill(
                     cx,
-                    lens_scope,
-                    p_scope,
-                    gui_context,
+                    lens_scope.clone(),
+                    p_scope.clone(),
+                    gui_context.clone(),
                     "PCM",
                     move |p: &Arc<Params>| unit_params.pcm(p),
                 );
                 Element::new(cx).width(Stretch(1.0)).hoverable(false);
+                build_overlay_bool_pill(
+                    cx,
+                    lens_scope,
+                    p_scope,
+                    gui_context,
+                    "DC",
+                    move |p: &Arc<Params>| unit_params.dc_block(p),
+                );
             })
+            .col_between(Pixels(tokens::SPACE_SM))
             .position_type(PositionType::SelfDirected)
             .width(Stretch(1.0))
             .height(Pixels(tokens::FX_UNIT_OVERLAY_PILL_H))

@@ -88,7 +88,9 @@ struct SlotSnapshot {
     util_inv_l: bool,
     util_inv_r: bool,
     lim_tp: bool,
+    lim_dc: bool,
     clip_pcm: bool,
+    clip_dc: bool,
     dist_m: DistortionModeParam,
     mb_bands: [(DistortionModeParam, bool, bool, f32, f32, f32, f32); 3],
 }
@@ -108,7 +110,9 @@ fn capture_slot(s: &FxSlotPluginParams) -> SlotSnapshot {
         util_inv_l: s.utility_inv_l.value(),
         util_inv_r: s.utility_inv_r.value(),
         lim_tp: s.limiter_true_peak.value(),
+        lim_dc: s.limiter_dc_block.value(),
         clip_pcm: s.clipper_pcm.value(),
+        clip_dc: s.clipper_dc_block.value(),
         dist_m: s.distortion_mode.value(),
         mb_bands: std::array::from_fn(|b| {
             let mb = &s.mb_bands[b];
@@ -181,9 +185,17 @@ fn write_slot(setter: &ParamSetter, s: &FxSlotPluginParams, snap: SlotSnapshot) 
     setter.set_parameter(&s.limiter_true_peak, snap.lim_tp);
     setter.end_set_parameter(&s.limiter_true_peak);
 
+    setter.begin_set_parameter(&s.limiter_dc_block);
+    setter.set_parameter(&s.limiter_dc_block, snap.lim_dc);
+    setter.end_set_parameter(&s.limiter_dc_block);
+
     setter.begin_set_parameter(&s.clipper_pcm);
     setter.set_parameter(&s.clipper_pcm, snap.clip_pcm);
     setter.end_set_parameter(&s.clipper_pcm);
+
+    setter.begin_set_parameter(&s.clipper_dc_block);
+    setter.set_parameter(&s.clipper_dc_block, snap.clip_dc);
+    setter.end_set_parameter(&s.clipper_dc_block);
 
     setter.begin_set_parameter(&s.distortion_mode);
     setter.set_parameter(&s.distortion_mode, snap.dist_m);
@@ -273,9 +285,15 @@ fn write_slot_defaults_for_type(
     setter.begin_set_parameter(&slot.limiter_true_peak);
     setter.set_parameter(&slot.limiter_true_peak, false);
     setter.end_set_parameter(&slot.limiter_true_peak);
+    setter.begin_set_parameter(&slot.limiter_dc_block);
+    setter.set_parameter(&slot.limiter_dc_block, true);
+    setter.end_set_parameter(&slot.limiter_dc_block);
     setter.begin_set_parameter(&slot.clipper_pcm);
     setter.set_parameter(&slot.clipper_pcm, true);
     setter.end_set_parameter(&slot.clipper_pcm);
+    setter.begin_set_parameter(&slot.clipper_dc_block);
+    setter.set_parameter(&slot.clipper_dc_block, true);
+    setter.end_set_parameter(&slot.clipper_dc_block);
     for mb in &slot.mb_bands {
         setter.begin_set_parameter(&mb.mode);
         setter.set_parameter(&mb.mode, DistortionModeParam::ClassicA);

@@ -153,7 +153,7 @@ impl Default for SynthParams {
             fx_rack_order: FxRackOrder::default(),
             sub_bus: SubBusParams::default(),
             tempo_bpm: 120.0,
-            dc_blocker: true,
+            dc_blocker: false,
             master_limiter: false,
         }
     }

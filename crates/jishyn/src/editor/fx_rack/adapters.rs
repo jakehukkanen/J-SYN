@@ -103,6 +103,9 @@ pub(super) fn build_fx_unit_body(
                         fn pcm<'a>(&self, p: &'a JishynPluginParams) -> &'a BoolParam {
                             &p.fx_bus_slots(self.bus_idx)[self.slot_idx].clipper_pcm
                         }
+                        fn dc_block<'a>(&self, p: &'a JishynPluginParams) -> &'a BoolParam {
+                            &p.fx_bus_slots(self.bus_idx)[self.slot_idx].clipper_dc_block
+                        }
                         fn param<'a>(&self, p: &'a JishynPluginParams, idx: usize) -> &'a FloatParam {
                             p.fx_bus_slots(self.bus_idx)[self.slot_idx].param_at(idx)
                         }
@@ -290,6 +293,9 @@ pub(super) fn build_fx_unit_body(
                         }
                         fn true_peak<'a>(&self, p: &'a JishynPluginParams) -> &'a BoolParam {
                             &p.fx_bus_slots(self.bus_idx)[self.slot_idx].limiter_true_peak
+                        }
+                        fn dc_block<'a>(&self, p: &'a JishynPluginParams) -> &'a BoolParam {
+                            &p.fx_bus_slots(self.bus_idx)[self.slot_idx].limiter_dc_block
                         }
                         fn param<'a>(&self, p: &'a JishynPluginParams, idx: usize) -> &'a FloatParam {
                             p.fx_bus_slots(self.bus_idx)[self.slot_idx].param_at(idx)

@@ -39,6 +39,9 @@ pub struct JClipperParams {
 
     #[id = "pcm"]
     pub pcm: BoolParam,
+
+    #[id = "dc"]
+    pub dc_block: BoolParam,
 }
 
 impl Default for JClipperParams {
@@ -53,6 +56,7 @@ impl Default for JClipperParams {
             knee: fx_slot_float_param("Knee", defs[2], FxType::JSatClipper, false, 0, 2),
             mix: fx_slot_float_param("Mix", defs[3], FxType::JSatClipper, false, 0, 3),
             pcm: BoolParam::new("PCM Clip", true),
+            dc_block: BoolParam::new("DC Block", true),
         }
     }
 }
@@ -68,7 +72,7 @@ impl Default for JClipperPlugin {
     fn default() -> Self {
         Self {
             params: Arc::new(JClipperParams::default()),
-            dsp: Box::new(std::array::from_fn(|_| JSatClipperStereo::new())),
+            dsp: Box::new(std::array::from_fn(|_| JSatClipperStereo::new(44_100.0))),
             scope_ring: Arc::new(FxScopeRing::default()),
             scope_decim: 0,
         }
@@ -139,6 +143,7 @@ impl Plugin for JClipperPlugin {
         let enabled = self.params.enabled.value();
         let stack_count = (self.params.stack.value() as usize).clamp(1, MAX_FX_STACK);
         let pcm = self.params.pcm.value();
+        let dc_block = self.params.dc_block.value();
         let p = [
             self.params.drive.value(),
             self.params.ceil.value(),
@@ -157,7 +162,7 @@ impl Plugin for JClipperPlugin {
                 let mut r = in_r;
                 let mut max_act = 0.0_f32;
                 for stage in self.dsp.iter_mut().take(stack_count) {
-                    let (nl, nr, a) = stage.process(l, r, p, pcm);
+                    let (nl, nr, a) = stage.process(l, r, p, pcm, dc_block);
                     l = nl;
                     r = nr;
                     if a > max_act {
@@ -217,7 +222,9 @@ mod tests {
         for (id, _, _) in params.param_map() {
             assert!(seen.insert(id.clone()), "Duplicate parameter ID: '{id}'");
         }
-        assert_eq!(seen.len(), 7);
+        assert_eq!(seen.len(), 8);
+        assert!((params.ceil.value() - 1.0).abs() < 1e-6);
+        assert!(params.dc_block.value());
         jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
@@ -231,7 +238,7 @@ mod tests {
 
         let p = FxSlotParams::default_params_for_type(FxType::JSatClipper);
         for _ in 0..512 {
-            let (l, r, act) = plugin.dsp[0].process(0.0, 0.0, p, true);
+            let (l, r, act) = plugin.dsp[0].process(0.0, 0.0, p, true, true);
             assert_eq!(l, 0.0);
             assert_eq!(r, 0.0);
             assert_eq!(act, 0.0);

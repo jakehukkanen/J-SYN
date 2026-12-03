@@ -18,7 +18,7 @@ pub mod waveshaper;
 
 pub use waveshaper::DistortionMode;
 
-pub use engine::{SynthEngine, MAX_TAIL_VOICES, MAX_VOICES};
+pub use engine::{DcBlocker, SynthEngine, MAX_TAIL_VOICES, MAX_VOICES};
 pub use envelope::{evaluate_adsr_preview, AdsrParams, AdsrStage, AmpAdsr};
 pub use filter::{
     evaluate_filter_response_db, fast_tanh, FilterMode, FilterParams, FilterSlope, FilterState,

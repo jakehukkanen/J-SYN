@@ -399,39 +399,58 @@ impl DistortionStereo {
 pub struct JSatClipperStereo {
     oversamplers: [Oversampler4x; 2],
     adaa: [TanhAdaa2; 2],
+    dc_blocker: crate::engine::DcBlocker,
     idle_samples: u32,
 }
 
 impl Default for JSatClipperStereo {
     fn default() -> Self {
-        Self::new()
+        Self::new(44_100.0)
     }
 }
 
 impl JSatClipperStereo {
-    pub fn new() -> Self {
+    pub fn new(sample_rate: f32) -> Self {
         Self {
             oversamplers: [Oversampler4x::new(); 2],
             adaa: [TanhAdaa2::default(); 2],
+            dc_blocker: crate::engine::DcBlocker::new(sample_rate),
             idle_samples: 1024,
         }
     }
 
-    pub fn set_sample_rate(&mut self, _sample_rate: f32) {}
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.dc_blocker.set_sample_rate(sample_rate);
+    }
 
     pub fn reset(&mut self) {
         for ch in 0..2 {
             self.oversamplers[ch].reset();
             self.adaa[ch].reset();
         }
+        self.dc_blocker.reset();
         self.idle_samples = 1024;
     }
 
     #[inline]
-    pub fn process(&mut self, in_l: f32, in_r: f32, p: [f32; 4], pcm_clip: bool) -> (f32, f32, f32) {
+    pub fn process(
+        &mut self,
+        in_l: f32,
+        in_r: f32,
+        p: [f32; 4],
+        pcm_clip: bool,
+        dc_block: bool,
+    ) -> (f32, f32, f32) {
         if track_idle(&mut self.idle_samples, in_l, in_r) && self.idle_samples > 128 {
             return (0.0, 0.0, 0.0);
         }
+
+        let (wet_l, wet_r) = if dc_block {
+            self.dc_blocker.process(in_l, in_r)
+        } else {
+            self.dc_blocker.reset();
+            (in_l, in_r)
+        };
 
         let drive_db = p[0].clamp(0.0, 1.0) * 24.0;
         let ceil_db = -18.0 + p[1].clamp(0.0, 1.0) * 18.0;
@@ -442,8 +461,8 @@ impl JSatClipperStereo {
         let ceil_lin = 10.0_f32.powf(ceil_db * 0.05).max(0.02);
         let inv_ceil = (1.0 / ceil_lin) as f64;
 
-        let driven_l = in_l * drive_lin;
-        let driven_r = in_r * drive_lin;
+        let driven_l = wet_l * drive_lin;
+        let driven_r = wet_r * drive_lin;
         let driven_peak = driven_l.abs().max(driven_r.abs());
 
         let mut ch_out = [0.0_f32; 2];

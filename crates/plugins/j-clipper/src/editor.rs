@@ -41,6 +41,9 @@ impl ClipperUnitParams<JClipperParams> for StandaloneClipperParams {
     fn pcm<'a>(&self, p: &'a JClipperParams) -> &'a BoolParam {
         &p.pcm
     }
+    fn dc_block<'a>(&self, p: &'a JClipperParams) -> &'a BoolParam {
+        &p.dc_block
+    }
     fn param<'a>(&self, p: &'a JClipperParams, idx: usize) -> &'a FloatParam {
         match idx {
             0 => &p.drive,

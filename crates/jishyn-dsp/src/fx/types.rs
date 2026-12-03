@@ -188,8 +188,12 @@ pub struct FxSlotParams {
     pub utility_inv_r: bool,
     /// Enable 4x True Peak detection in `LIMITER` (default `false`).
     pub limiter_true_peak: bool,
+    /// Enable pre-processing ~2.5 Hz DC blocker in `LIMITER` (default `true`).
+    pub limiter_dc_block: bool,
     /// Enable secondary 1x non-oversampled PCM peak-catching clipper stage (default `true`).
     pub clipper_pcm: bool,
+    /// Enable pre-processing ~2.5 Hz DC blocker in `CLIPPER` (default `true`).
+    pub clipper_dc_block: bool,
     /// Master Distortion waveshaping algorithm (default `DistortionMode::ClassicA`).
     pub distortion_mode: DistortionMode,
     /// Per-band parameters (`[Low, Mid, High]`) for `FxType::MultibandDist`.
@@ -212,7 +216,9 @@ impl Default for FxSlotParams {
             utility_inv_l: false,
             utility_inv_r: false,
             limiter_true_peak: false,
+            limiter_dc_block: true,
             clipper_pcm: true,
+            clipper_dc_block: true,
             distortion_mode: DistortionMode::ClassicA,
             mb_bands: [MbDistBandParams {
                 mode: DistortionMode::ClassicA,
@@ -254,8 +260,8 @@ impl FxSlotParams {
             FxType::TubeResonator => [12.0 / 72.0, 0.267_604, 1.5 / 8.5, 1.00],
             // Utility: Width 100% (0.40), Pan C (0.50), Gain 0.0 dB (0.50), Mix 100%
             FxType::Utility => [UTILITY_WIDTH_DEFAULT_NORM, 0.50, 0.50, 1.00],
-            // Limiter: Gain 0.0 dB (0.0), Ceil -0.1 dB (17.9/18.0), Lookahead 1.5 ms (0.50), Mix 100%
-            FxType::Limiter => [0.00, 17.9 / 18.0, 0.50, 1.00],
+            // Limiter: Gain 0.0 dB (0.0), Ceil 0.0 dB (1.00), Lookahead 0.3 ms (0.10), Mix 100%
+            FxType::Limiter => [0.00, 1.00, 0.10, 1.00],
             // MultibandDist: Low Xov 200 Hz (0.50), High Xov ~2.5 kHz, Out Gain 0 dB (0.50), Mix 100%
             FxType::MultibandDist => [
                 MB_XOVER_LOW_DEFAULT_NORM,
@@ -306,7 +312,9 @@ impl FxSlotParams {
             utility_inv_l: false,
             utility_inv_r: false,
             limiter_true_peak: false,
+            limiter_dc_block: true,
             clipper_pcm: true,
+            clipper_dc_block: true,
             distortion_mode: DistortionMode::ClassicA,
             mb_bands: [MbDistBandParams {
                 mode: DistortionMode::ClassicA,

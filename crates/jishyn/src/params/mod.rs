@@ -399,7 +399,7 @@ impl Default for JishynPluginParams {
             .with_unit(" dB")
             .with_value_to_string(formatters::v2s_f32_rounded(1)),
 
-            dc_blocker: BoolParam::new("DC Blocker", true),
+            dc_blocker: BoolParam::new("DC Blocker", false),
             master_limiter: BoolParam::new("Safety Limiter", false),
             modseq_swing: BoolParam::new("ModSeq Groove Swing", false),
 

@@ -47,6 +47,9 @@ pub struct JLimiterParams {
 
     #[id = "tp"]
     pub true_peak: BoolParam,
+
+    #[id = "dc"]
+    pub dc_block: BoolParam,
 }
 
 impl Default for JLimiterParams {
@@ -65,6 +68,7 @@ impl Default for JLimiterParams {
             link: fx_slot_float_param("Link", adv_defs[2], FxType::Limiter, true, 0, 2),
             punch: fx_slot_float_param("Punch", adv_defs[3], FxType::Limiter, true, 0, 3),
             true_peak: BoolParam::new("True Peak", false),
+            dc_block: BoolParam::new("DC Block", true),
         }
     }
 }
@@ -157,6 +161,7 @@ impl Plugin for JLimiterPlugin {
         }
         let enabled = self.params.enabled.value();
         let true_peak = self.params.true_peak.value();
+        let dc_block = self.params.dc_block.value();
         let p = [
             self.params.gain.value(),
             self.params.ceil.value(),
@@ -177,7 +182,7 @@ impl Plugin for JLimiterPlugin {
             };
             let (in_l, in_r) = (*s_l, *s_r);
             let (out_l, out_r, act) = if enabled {
-                self.dsp.process(in_l, in_r, p, eq, true_peak)
+                self.dsp.process(in_l, in_r, p, eq, true_peak, dc_block)
             } else {
                 (in_l, in_r, 0.0)
             };
@@ -231,7 +236,10 @@ mod tests {
         for (id, _, _) in params.param_map() {
             assert!(seen.insert(id.clone()), "Duplicate parameter ID: '{id}'");
         }
-        assert_eq!(seen.len(), 10);
+        assert_eq!(seen.len(), 11);
+        assert!((params.ceil.value() - 1.0).abs() < 1e-6);
+        assert!((params.lookahead.value() - 0.10).abs() < 1e-6);
+        assert!(params.dc_block.value());
         jishyn_ui::fx_units::assert_all_params_text_roundtrip(&params);
     }
 
@@ -249,7 +257,7 @@ mod tests {
         let p = FxSlotParams::default_params_for_type(FxType::Limiter);
         let eq = FxSlotParams::default_eq_params_for_type(FxType::Limiter);
         for _ in 0..1024 {
-            let (l, r, act) = plugin.dsp.process(0.0, 0.0, p, eq, false);
+            let (l, r, act) = plugin.dsp.process(0.0, 0.0, p, eq, false, true);
             assert_eq!(l, 0.0);
             assert_eq!(r, 0.0);
             assert_eq!(act, 0.0);

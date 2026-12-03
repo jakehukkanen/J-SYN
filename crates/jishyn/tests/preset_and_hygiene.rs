@@ -941,3 +941,42 @@ fn distortion_and_insert_defaults_are_classic_a_and_legacy_patches_preserve_expl
     assert!(rec_pre.written_norm(&params, "ins_enabled_2").abs() < 1e-5);
     assert_eq!(rec_pre.written_label(&params, "ins_mode_2"), "Off");
 }
+
+#[test]
+fn issue_68_defaults_and_legacy_v5_dc_migration() {
+    let params = Arc::new(JishynPluginParams::default());
+    assert!(!params.dc_blocker.value(), "Global dc_blocker must default to false");
+    assert!(!params.master_limiter.value(), "Global master_limiter must default to false");
+    assert!(params.fx_slots[0].limiter_dc_block.value());
+    assert!(params.fx_slots[0].clipper_dc_block.value());
+
+    let bank = Arc::new(WavetableBank::new());
+
+    // Legacy v5 patch without fx_lim_dc_*, fx_clip_dc_*, or dc_blocker resolves them to
+    // legacy behavior (slot DC = false, global dc_blocker = true).
+    let rec_v5 = Arc::new(RecordingGuiContext::default());
+    let gui_v5: Arc<dyn GuiContext> = rec_v5.clone();
+    let mut legacy_v5 = JishynPatch::default();
+    legacy_v5.version = 5;
+    legacy_v5.enum_names.insert("fx_type_1".into(), "Limiter".into());
+    legacy_v5.enum_names.insert("bus_b_fx_type_2".into(), "Clipper".into());
+    legacy_v5.apply(&params, &gui_v5, &bank);
+
+    assert!((rec_v5.written_norm(&params, "dc_blocker") - 1.0).abs() < 1e-5);
+    assert!(rec_v5.written_norm(&params, "fx_lim_dc_1").abs() < 1e-5);
+    assert!(rec_v5.written_norm(&params, "bus_b_fx_clip_dc_2").abs() < 1e-5);
+
+    // v6 patch preserves explicit true/false for fx_lim_dc_* and fx_clip_dc_*
+    let rec_v6 = Arc::new(RecordingGuiContext::default());
+    let gui_v6: Arc<dyn GuiContext> = rec_v6.clone();
+    let mut patch_v6 = JishynPatch::default();
+    patch_v6.version = 6;
+    patch_v6.params.insert("dc_blocker".into(), 0.0);
+    patch_v6.params.insert("fx_lim_dc_1".into(), 1.0);
+    patch_v6.params.insert("bus_b_fx_clip_dc_2".into(), 0.0);
+    patch_v6.apply(&params, &gui_v6, &bank);
+
+    assert!(rec_v6.written_norm(&params, "dc_blocker").abs() < 1e-5);
+    assert!((rec_v6.written_norm(&params, "fx_lim_dc_1") - 1.0).abs() < 1e-5);
+    assert!(rec_v6.written_norm(&params, "bus_b_fx_clip_dc_2").abs() < 1e-5);
+}

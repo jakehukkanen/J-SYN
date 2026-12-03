@@ -444,7 +444,9 @@ impl ModUiState {
                     | ((fx.utility_inv_r.value() as u64) << 21)
                     | ((fx.limiter_true_peak.value() as u64) << 22)
                     | ((fx.distortion_mode.value() as u64) << 23)
-                    | ((fx.clipper_pcm.value() as u64) << 27);
+                    | ((fx.clipper_pcm.value() as u64) << 27)
+                    | ((fx.limiter_dc_block.value() as u64) << 28)
+                    | ((fx.clipper_dc_block.value() as u64) << 29);
                 Self::fnv1a_mix(&mut h, packed);
                 if ty == FxType::MultibandDist {
                     for mb in &fx.mb_bands {
