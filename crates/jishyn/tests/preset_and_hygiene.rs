@@ -859,3 +859,37 @@ fn v1_to_v3_osc_warp_migration_handles_swap_and_direct_modes() {
     assert!((rec_single.written_norm(&params, "warp_amt_2") - 0.35).abs() < 1e-5);
     assert_eq!(rec_single.written_label(&params, "warp2_mode_2"), "Off");
 }
+
+#[test]
+fn v4_normalized_warp_modes_migrate_cleanly_to_v5_and_roundtrip_shape_modes() {
+    let params = Arc::new(JishynPluginParams::default());
+    let bank = Arc::new(WavetableBank::new());
+
+    // 1. v4 normalized-only patch (12-variant WarpModeParam -> 11 steps) recalls exact 0..=11 variants in v5.
+    let rec_v4 = Arc::new(RecordingGuiContext::default());
+    let gui_v4: Arc<dyn GuiContext> = rec_v4.clone();
+    let mut p_v4 = JishynPatch::default();
+    p_v4.version = 4;
+    p_v4.params.insert("warp_mode_1".into(), 1.0 / 11.0); // v4 BendMinus (idx 1)
+    p_v4.params.insert("warp2_mode_1".into(), 4.0 / 11.0); // v4 Fm1 (idx 4)
+    p_v4.params.insert("warp_mode_2".into(), 11.0 / 11.0); // v4 Rm4 (idx 11)
+    p_v4.apply(&params, &gui_v4, &bank);
+    assert_eq!(rec_v4.written_label(&params, "warp_mode_1"), "B-");
+    assert_eq!(rec_v4.written_label(&params, "warp2_mode_1"), "FM 1");
+    assert_eq!(rec_v4.written_label(&params, "warp_mode_2"), "RM 4");
+
+    // 2. v5 JSON save/load roundtrip preserves new Shape modes.
+    let mut p_v5 = JishynPatch::default();
+    p_v5.version = jishyn::presets::CURRENT_PATCH_VERSION;
+    p_v5.enum_names.insert("warp_mode_1".into(), "Linear Fold".into());
+    p_v5.enum_names.insert("warp2_mode_1".into(), "Bitcrush".into());
+    let json_v5 = serde_json::to_string(&p_v5).expect("serialize v5 patch");
+    let decoded_v5: JishynPatch = serde_json::from_str(&json_v5).expect("deserialize v5 patch");
+    assert_eq!(decoded_v5.version, jishyn::presets::CURRENT_PATCH_VERSION);
+    let params_fresh = Arc::new(JishynPluginParams::default());
+    let rec_v5 = Arc::new(RecordingGuiContext::default());
+    let gui_v5: Arc<dyn GuiContext> = rec_v5.clone();
+    decoded_v5.apply(&params_fresh, &gui_v5, &bank);
+    assert_eq!(rec_v5.written_label(&params_fresh, "warp_mode_1"), "Linear Fold");
+    assert_eq!(rec_v5.written_label(&params_fresh, "warp2_mode_1"), "Bitcrush");
+}

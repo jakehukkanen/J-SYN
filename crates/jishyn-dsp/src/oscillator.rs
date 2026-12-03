@@ -1,4 +1,8 @@
+use std::f32::consts::FRAC_PI_2;
+
+use crate::adaa::TanhAdaa2;
 use crate::wavetable::Wavetable;
+use crate::waveshaper::{shape_sample, shape_soft_clip, tube_saturate, DistortionMode};
 
 pub const MAX_UNISON: usize = 8;
 
@@ -27,6 +31,13 @@ pub enum WarpMode {
     Rm2 = 9,
     Rm3 = 10,
     Rm4 = 11,
+    SoftClip = 12,
+    HardClip = 13,
+    Tube = 14,
+    Diode = 15,
+    LinearFold = 16,
+    SineFold = 17,
+    Bitcrush = 18,
 }
 
 impl WarpMode {
@@ -43,6 +54,13 @@ impl WarpMode {
             9 => Self::Rm2,
             10 => Self::Rm3,
             11 => Self::Rm4,
+            12 => Self::SoftClip,
+            13 => Self::HardClip,
+            14 => Self::Tube,
+            15 => Self::Diode,
+            16 => Self::LinearFold,
+            17 => Self::SineFold,
+            18 => Self::Bitcrush,
             _ => Self::None,
         }
     }
@@ -54,7 +72,17 @@ impl WarpMode {
             Self::Fm2 | Self::Rm2 => Some(1),
             Self::Fm3 | Self::Rm3 => Some(2),
             Self::Fm4 | Self::Rm4 => Some(3),
-            Self::None | Self::BendMinus | Self::BendPlus | Self::Spectrum => None,
+            Self::None
+            | Self::BendMinus
+            | Self::BendPlus
+            | Self::Spectrum
+            | Self::SoftClip
+            | Self::HardClip
+            | Self::Tube
+            | Self::Diode
+            | Self::LinearFold
+            | Self::SineFold
+            | Self::Bitcrush => None,
         }
     }
 
@@ -66,6 +94,20 @@ impl WarpMode {
     #[inline]
     pub const fn is_rm(self) -> bool {
         matches!(self, Self::Rm1 | Self::Rm2 | Self::Rm3 | Self::Rm4)
+    }
+
+    #[inline]
+    pub const fn is_shape(self) -> bool {
+        matches!(
+            self,
+            Self::SoftClip
+                | Self::HardClip
+                | Self::Tube
+                | Self::Diode
+                | Self::LinearFold
+                | Self::SineFold
+                | Self::Bitcrush
+        )
     }
 }
 
@@ -145,6 +187,235 @@ impl Default for OscParams {
     }
 }
 
+/// Stateless per-sample oscillator waveshaper evaluation (used by `EngineMode::Vintage2007` and
+/// `WavetableScope` preview). Includes a smooth `0%..5%` dry-to-wet ramp so non-identity curves
+/// stay click-free when swept across `0%`.
+#[inline]
+pub fn evaluate_osc_shape(mode: WarpMode, x: f32, amount: f32) -> f32 {
+    let d = amount.clamp(0.0, 1.0);
+    if d <= 1e-5 || !mode.is_shape() {
+        return x;
+    }
+    let wet = match mode {
+        WarpMode::SoftClip => shape_soft_clip(x, d),
+        WarpMode::HardClip => shape_sample(DistortionMode::HardClip, x, d, 0.0),
+        WarpMode::Tube => tube_saturate(x, d),
+        WarpMode::Diode => shape_sample(DistortionMode::DiodeA, x, d, 0.0),
+        WarpMode::LinearFold => shape_sample(DistortionMode::LinearFold, x, d, 0.0),
+        WarpMode::SineFold => shape_sample(DistortionMode::SineFold, x, d, 0.0),
+        WarpMode::Bitcrush => {
+            let levels = 2.0_f32.powf(11.0 - d * 8.5);
+            (x.clamp(-1.5, 1.5) * levels).round() / levels
+        }
+        _ => x,
+    };
+    let fade = (d * 20.0).min(1.0);
+    let y = x + (wet - x) * fade;
+    if y.is_finite() {
+        y
+    } else {
+        0.0
+    }
+}
+
+const ADAA1_TOL: f64 = 1.0e-5;
+
+/// Pre-allocated per-warp-slot waveshaper state across all unison voices (zero heap allocations).
+#[derive(Debug, Clone, Copy)]
+pub struct OscShapeSlotState {
+    adaa_tanh: [TanhAdaa2; MAX_UNISON],
+    prev_u: [f64; MAX_UNISON],
+    prev_ad1: [f64; MAX_UNISON],
+    primed: [bool; MAX_UNISON],
+    crush_phase: [f32; MAX_UNISON],
+    crush_hold: [f32; MAX_UNISON],
+    last_mode: WarpMode,
+}
+
+impl Default for OscShapeSlotState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OscShapeSlotState {
+    pub fn new() -> Self {
+        Self {
+            adaa_tanh: [TanhAdaa2::default(); MAX_UNISON],
+            prev_u: [0.0; MAX_UNISON],
+            prev_ad1: [0.0; MAX_UNISON],
+            primed: [false; MAX_UNISON],
+            crush_phase: [1.0; MAX_UNISON],
+            crush_hold: [0.0; MAX_UNISON],
+            last_mode: WarpMode::None,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        for a in &mut self.adaa_tanh {
+            a.reset();
+        }
+        self.prev_u = [0.0; MAX_UNISON];
+        self.prev_ad1 = [0.0; MAX_UNISON];
+        self.primed = [false; MAX_UNISON];
+        self.crush_phase = [1.0; MAX_UNISON];
+        self.crush_hold = [0.0; MAX_UNISON];
+        self.last_mode = WarpMode::None;
+    }
+
+    #[inline]
+    pub fn reset_unison(&mut self, u: usize) {
+        if u < MAX_UNISON {
+            self.adaa_tanh[u].reset();
+            self.prev_u[u] = 0.0;
+            self.prev_ad1[u] = 0.0;
+            self.primed[u] = false;
+            self.crush_phase[u] = 1.0;
+            self.crush_hold[u] = 0.0;
+        }
+    }
+
+    #[inline]
+    fn eval_adaa1(
+        &mut self,
+        u: usize,
+        u_val: f64,
+        f: impl Fn(f64) -> f64,
+        f1: impl Fn(f64) -> f64,
+    ) -> f32 {
+        let ad1 = f1(u_val);
+        let wet = if !self.primed[u] {
+            self.primed[u] = true;
+            f(u_val)
+        } else {
+            let diff = u_val - self.prev_u[u];
+            if diff.abs() < ADAA1_TOL {
+                f(0.5 * (u_val + self.prev_u[u]))
+            } else {
+                (ad1 - self.prev_ad1[u]) / diff
+            }
+        };
+        self.prev_u[u] = u_val;
+        self.prev_ad1[u] = ad1;
+        wet as f32
+    }
+
+    #[inline]
+    pub fn process_sample(
+        &mut self,
+        u: usize,
+        mode: WarpMode,
+        x: f32,
+        amount: f32,
+        engine_mode: EngineMode,
+    ) -> f32 {
+        if mode != self.last_mode {
+            self.reset();
+            self.last_mode = mode;
+        }
+        if !mode.is_shape() {
+            return x;
+        }
+        let d = amount.clamp(0.0, 1.0);
+        if d <= 1e-5 {
+            self.primed[u] = false;
+            return x;
+        }
+        if engine_mode == EngineMode::Vintage2007 && mode != WarpMode::Bitcrush {
+            return evaluate_osc_shape(mode, x, d);
+        }
+
+        let wet = match mode {
+            WarpMode::SoftClip => {
+                let g = (1.0 + d * 8.0) as f64;
+                self.adaa_tanh[u].process(x as f64 * g) as f32
+            }
+            WarpMode::Tube => {
+                let g = (1.0 + d * 19.0) as f64;
+                let tb = (d * 0.08) as f64;
+                (self.adaa_tanh[u].process(x as f64 * g + tb) - tb.tanh()) as f32
+            }
+            WarpMode::HardClip => {
+                let g = (1.0 + d * 14.0) as f64;
+                self.eval_adaa1(
+                    u,
+                    x as f64 * g,
+                    |v| v.clamp(-1.0, 1.0),
+                    |v| if v.abs() <= 1.0 { 0.5 * v * v } else { v.abs() - 0.5 },
+                )
+            }
+            WarpMode::Diode => {
+                let g = (1.5 + d * 16.0) as f64;
+                self.eval_adaa1(
+                    u,
+                    x as f64 * g,
+                    |v| {
+                        if v >= 0.0 {
+                            (0.72 * v) / (0.32 + v)
+                        } else {
+                            (0.88 * v) / (0.42 - v)
+                        }
+                    },
+                    |v| {
+                        if v >= 0.0 {
+                            0.72 * (v - 0.32 * (v / 0.32).ln_1p())
+                        } else {
+                            0.88 * (-v - 0.42 * (-v / 0.42).ln_1p())
+                        }
+                    },
+                )
+            }
+            WarpMode::LinearFold => {
+                let g = (1.0 + d * 7.0) as f64;
+                self.eval_adaa1(
+                    u,
+                    x as f64 * g,
+                    |v| {
+                        let r = (v + 1.0).rem_euclid(4.0);
+                        if r <= 2.0 {
+                            r - 1.0
+                        } else {
+                            3.0 - r
+                        }
+                    },
+                    |v| {
+                        let r = (v + 1.0).rem_euclid(4.0);
+                        if r <= 2.0 {
+                            0.5 * r * r - r
+                        } else {
+                            let t = r - 2.0;
+                            t - 0.5 * t * t
+                        }
+                    },
+                )
+            }
+            WarpMode::SineFold => {
+                let g = ((1.0 + d * 6.0) * FRAC_PI_2) as f64;
+                self.eval_adaa1(u, x as f64 * g, f64::sin, |v| -v.cos())
+            }
+            WarpMode::Bitcrush => {
+                let step = 1.0 / (1.0 + d * d * 31.0);
+                let levels = 2.0_f32.powf(11.0 - d * 8.5);
+                self.crush_phase[u] += step;
+                if self.crush_phase[u] >= 1.0 {
+                    self.crush_phase[u] = self.crush_phase[u].fract();
+                    self.crush_hold[u] = (x.clamp(-1.5, 1.5) * levels).round() / levels;
+                }
+                self.crush_hold[u]
+            }
+            _ => x,
+        };
+
+        let fade = (d * 20.0).min(1.0);
+        let y = x + (wet - x) * fade;
+        if y.is_finite() {
+            y
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Pre-allocated per-voice, per-oscillator state (zero heap allocations).
 #[derive(Debug, Clone)]
 pub struct OscillatorState {
@@ -154,6 +425,8 @@ pub struct OscillatorState {
     /// Simple 1-pole DC blocker state for feedback stability.
     pub fb_dc_x1: f32,
     pub fb_dc_y1: f32,
+    /// Per-slot waveshaper state (`WARP1`, `WARP2`) across all unison voices.
+    pub shape_state: [OscShapeSlotState; 2],
 }
 
 impl Default for OscillatorState {
@@ -169,6 +442,7 @@ impl OscillatorState {
             fb_lp_state: [0.0; 2],
             fb_dc_x1: 0.0,
             fb_dc_y1: 0.0,
+            shape_state: [OscShapeSlotState::new(); 2],
         }
     }
 
@@ -177,6 +451,13 @@ impl OscillatorState {
         self.fb_lp_state = [0.0; 2];
         self.fb_dc_x1 = 0.0;
         self.fb_dc_y1 = 0.0;
+        self.reset_shape_state();
+    }
+
+    #[inline]
+    pub fn reset_shape_state(&mut self) {
+        self.shape_state[0].reset();
+        self.shape_state[1].reset();
     }
 
     /// Handles oscillator phase initialization on NoteOn.
@@ -189,6 +470,7 @@ impl OscillatorState {
             self.fb_lp_state = [0.0; 2];
             self.fb_dc_x1 = 0.0;
             self.fb_dc_y1 = 0.0;
+            self.reset_shape_state();
             self.phases[0] = 0.0;
             for (i, phase) in self.phases.iter_mut().enumerate().skip(1) {
                 // Deterministic symmetric unison phase spread around 0.0
@@ -273,6 +555,27 @@ impl OscillatorState {
         let unison_count = params.unison.clamp(1, MAX_UNISON);
         let max_detune_semi = params.detune.clamp(0.0, 1.0) * 0.65; // up to ±65 cents
 
+        let rm_gains = [
+            if params.warp1_mode.is_rm() {
+                let depth = params.warp1_amount.clamp(0.0, 1.0);
+                (1.0 - depth) + depth * conditioned_mods[0]
+            } else {
+                1.0
+            },
+            if params.warp2_mode.is_rm() {
+                let depth = params.warp2_amount.clamp(0.0, 1.0);
+                (1.0 - depth) + depth * conditioned_mods[1]
+            } else {
+                1.0
+            },
+        ];
+
+        for (s, mode) in [params.warp1_mode, params.warp2_mode].into_iter().enumerate() {
+            if !mode.is_shape() && self.shape_state[s].last_mode != WarpMode::None {
+                self.shape_state[s].reset();
+            }
+        }
+
         let mut mono_sum = 0.0_f32;
         let mut left_sum = 0.0_f32;
         let mut right_sum = 0.0_f32;
@@ -295,7 +598,7 @@ impl OscillatorState {
             let inc = (base_inc * detune_ratio).clamp(0.0, 0.49);
             let p_raw = (*phase + phase_offset).rem_euclid(1.0);
 
-            let sample = sample_with_dual_warp(
+            let mut sample = sample_with_dual_warp(
                 wavetable,
                 params.wt_pos,
                 p_raw,
@@ -309,6 +612,21 @@ impl OscillatorState {
                 engine_mode,
             );
 
+            // Amplitude-domain WARP1 -> WARP2 stages (RM and Shape) per unison voice.
+            for (s, (mode, amt, rm_gain)) in [
+                (params.warp1_mode, params.warp1_amount, rm_gains[0]),
+                (params.warp2_mode, params.warp2_amount, rm_gains[1]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if mode.is_rm() {
+                    sample *= rm_gain;
+                } else if mode.is_shape() {
+                    sample = self.shape_state[s].process_sample(u, mode, sample, amt, engine_mode);
+                }
+            }
+
             *phase = (*phase + inc).rem_euclid(1.0);
 
             mono_sum += sample;
@@ -321,31 +639,18 @@ impl OscillatorState {
             right_sum += sample * r_gain;
         }
 
-        // Keep inactive unison phases advancing so raising Unison mid-note stays smooth
-        for phase in &mut self.phases[unison_count..MAX_UNISON] {
+        // Keep inactive unison phases advancing so raising Unison mid-note stays smooth,
+        // and keep inactive unison shaper state unprimed so newly added voices start cleanly.
+        for (idx, phase) in self.phases[unison_count..MAX_UNISON].iter_mut().enumerate() {
             *phase = (*phase + base_inc).rem_euclid(1.0);
+            let u = unison_count + idx;
+            self.shape_state[0].reset_unison(u);
+            self.shape_state[1].reset_unison(u);
         }
 
-        let mut raw_mono = mono_sum * uni_norm;
-        let mut stereo_l = left_sum * uni_norm;
-        let mut stereo_r = right_sum * uni_norm;
-
-        // Ring Modulation (applied in WARP1 -> WARP2 order to both raw tap and stereo output)
-        for (s, (mode, amt)) in [
-            (params.warp1_mode, params.warp1_amount),
-            (params.warp2_mode, params.warp2_amount),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if mode.is_rm() {
-                let depth = amt.clamp(0.0, 1.0);
-                let rm_gain = (1.0 - depth) + depth * conditioned_mods[s];
-                raw_mono *= rm_gain;
-                stereo_l *= rm_gain;
-                stereo_r *= rm_gain;
-            }
-        }
+        let raw_mono = mono_sum * uni_norm;
+        let stereo_l = left_sum * uni_norm;
+        let stereo_r = right_sum * uni_norm;
 
         // Apply oscillator Pan and Level to stereo output only (raw_mono remains pre-fader!)
         let osc_pan = params.pan.clamp(-1.0, 1.0);
@@ -400,7 +705,7 @@ fn apply_warp_stage(
     fm_offset: f32,
 ) {
     let amt = amount.clamp(0.0, 1.0);
-    if amt <= 1e-5 || mode == WarpMode::None || mode.is_rm() {
+    if amt <= 1e-5 || mode == WarpMode::None || mode.is_rm() || mode.is_shape() {
         return;
     }
     match mode {
@@ -442,7 +747,14 @@ fn apply_warp_stage(
         | WarpMode::Rm1
         | WarpMode::Rm2
         | WarpMode::Rm3
-        | WarpMode::Rm4 => {}
+        | WarpMode::Rm4
+        | WarpMode::SoftClip
+        | WarpMode::HardClip
+        | WarpMode::Tube
+        | WarpMode::Diode
+        | WarpMode::LinearFold
+        | WarpMode::SineFold
+        | WarpMode::Bitcrush => {}
     }
 }
 

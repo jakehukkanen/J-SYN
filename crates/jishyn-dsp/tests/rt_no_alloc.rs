@@ -48,10 +48,16 @@ fn audio_thread_polyphony_mpe_voice_stealing_and_all_fx_zero_alloc() {
         };
         osc.hz_offset = if i == 2 { 12.5 } else { 0.0 };
     }
+    params.oscs[0].warp2_mode = WarpMode::SoftClip;
+    params.oscs[0].warp2_amount = 0.6;
     params.oscs[1].warp2_mode = WarpMode::Fm1;
     params.oscs[1].warp2_amount = 0.35;
     params.oscs[2].warp2_mode = WarpMode::Fm2;
     params.oscs[2].warp2_amount = 0.25;
+    params.oscs[3].warp1_mode = WarpMode::LinearFold;
+    params.oscs[3].warp1_amount = 0.7;
+    params.oscs[3].warp2_mode = WarpMode::Bitcrush;
+    params.oscs[3].warp2_amount = 0.5;
 
     params.noise.enabled = true;
     params.noise.noise_type = NoiseType::Pink;
