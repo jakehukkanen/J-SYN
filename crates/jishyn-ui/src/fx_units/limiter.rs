@@ -16,10 +16,11 @@ use crate::tokens;
 use super::simple_units::{build_2x2_knob_grid, FxSubTabHost};
 use super::build_overlay_bool_pill;
 
-/// Parameter projection trait for the shared `Limiter` FX Unit view (with `TP` True Peak toggle).
+/// Parameter projection trait for the shared `Limiter` FX Unit view (with `TP` True Peak and `DC` toggles).
 pub trait LimiterUnitParams<Params: 'static>: Copy + Send + Sync + 'static {
     fn enabled<'a>(&self, p: &'a Params) -> &'a BoolParam;
     fn true_peak<'a>(&self, p: &'a Params) -> &'a BoolParam;
+    fn dc_block<'a>(&self, p: &'a Params) -> &'a BoolParam;
     /// `idx` in `0..4` = `MAIN` tab (`GAIN`, `CEIL`, `LOOKAHD`, `MIX`),
     /// `4..8` = `ADV` tab (`RELEASE`, `KNEE`, `LINK`, `PUNCH`).
     fn param<'a>(&self, p: &'a Params, idx: usize) -> &'a FloatParam;
@@ -58,7 +59,7 @@ pub fn build_limiter_fx_unit_body<L, R, Params, U, FScope>(
     let host_grid = tab_host;
 
     VStack::new(cx, move |cx| {
-        // 1. 80 px scope ZStack with top-left TP (True Peak) pill
+        // 1. 80 px scope ZStack with top-left TP (True Peak) and top-right DC pills
         ZStack::new(cx, move |cx| {
             FxSlotVisualizer::new(cx, scope_provider)
                 .hoverable(false)
@@ -68,14 +69,23 @@ pub fn build_limiter_fx_unit_body<L, R, Params, U, FScope>(
             HStack::new(cx, move |cx| {
                 build_overlay_bool_pill(
                     cx,
-                    lens_scope,
-                    p_scope,
-                    gui_context,
+                    lens_scope.clone(),
+                    p_scope.clone(),
+                    gui_context.clone(),
                     "TP",
                     move |p: &Arc<Params>| unit_params.true_peak(p),
                 );
                 Element::new(cx).width(Stretch(1.0)).hoverable(false);
+                build_overlay_bool_pill(
+                    cx,
+                    lens_scope,
+                    p_scope,
+                    gui_context,
+                    "DC",
+                    move |p: &Arc<Params>| unit_params.dc_block(p),
+                );
             })
+            .col_between(Pixels(tokens::SPACE_SM))
             .position_type(PositionType::SelfDirected)
             .width(Stretch(1.0))
             .height(Pixels(tokens::FX_UNIT_OVERLAY_PILL_H))

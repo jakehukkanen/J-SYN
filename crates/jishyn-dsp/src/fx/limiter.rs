@@ -1,5 +1,6 @@
 use super::{flush_denormal, track_idle};
 use crate::adaa::TanhAdaa2;
+use crate::engine::DcBlocker;
 use crate::oversample::Oversampler4x;
 
 const MAX_LOOKAHEAD_MS: f32 = 3.0;
@@ -114,12 +115,14 @@ pub struct LimiterStereo {
     s_curve_env: [f32; 2],
     slow_env: f32,
     rms_sq: f32,
+    dc_blocker: DcBlocker,
     sample_rate: f32,
     idle_samples: u32,
 }
 
 impl LimiterStereo {
     pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(1_000.0);
         Self {
             delay_l: [0.0; MAX_LOOKAHEAD_SAMPLES],
             delay_r: [0.0; MAX_LOOKAHEAD_SAMPLES],
@@ -137,13 +140,16 @@ impl LimiterStereo {
             s_curve_env: [1.0; 2],
             slow_env: 1.0,
             rms_sq: 0.0,
-            sample_rate: sample_rate.max(1_000.0),
+            dc_blocker: DcBlocker::new(sr),
+            sample_rate: sr,
             idle_samples: 1024,
         }
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sample_rate.max(1_000.0);
+        let sr = sample_rate.max(1_000.0);
+        self.sample_rate = sr;
+        self.dc_blocker.set_sample_rate(sr);
     }
 
     pub fn reset(&mut self) {
@@ -165,6 +171,7 @@ impl LimiterStereo {
         self.s_curve_env = [1.0; 2];
         self.slow_env = 1.0;
         self.rms_sq = 0.0;
+        self.dc_blocker.reset();
         self.idle_samples = 1024;
     }
 
@@ -176,10 +183,22 @@ impl LimiterStereo {
         p: [f32; 4],
         eq: [f32; 4],
         true_peak: bool,
+        dc_block: bool,
     ) -> (f32, f32, f32) {
-        if track_idle(&mut self.idle_samples, in_l, in_r) && self.idle_samples > 768 {
+        if track_idle(&mut self.idle_samples, in_l, in_r)
+            && self.idle_samples > 768
+            && (!dc_block || self.dc_blocker.is_settled())
+        {
+            self.dc_blocker.reset();
             return (0.0, 0.0, 0.0);
         }
+
+        let (wet_l, wet_r) = if dc_block {
+            self.dc_blocker.process(in_l, in_r)
+        } else {
+            self.dc_blocker.reset();
+            (in_l, in_r)
+        };
 
         let gain_db = limiter_gain_db(p[0]);
         let gain_lin = 10.0_f32.powf(gain_db * 0.05);
@@ -193,8 +212,8 @@ impl LimiterStereo {
         let link = eq[2].clamp(0.0, 1.0);
         let punch = eq[3].clamp(0.0, 1.0);
 
-        let driven_l = in_l * gain_lin;
-        let driven_r = in_r * gain_lin;
+        let driven_l = wet_l * gain_lin;
+        let driven_r = wet_r * gain_lin;
 
         let lookahead_samples = limiter_lookahead_samples(self.sample_rate, p[2]) as usize;
 

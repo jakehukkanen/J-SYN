@@ -51,7 +51,7 @@ impl ActiveFxEngine {
             FxType::Chorus => Self::Chorus(Box::new(ChorusStereo::new(sr))),
             FxType::Delay => Self::Delay(Box::new(DelayStereo::new(sr))),
             FxType::Reverb => Self::Reverb(Box::new(ReverbStereo::new(sr))),
-            FxType::JSatClipper => Self::JSatClipper(Box::default()),
+            FxType::JSatClipper => Self::JSatClipper(Box::new(JSatClipperStereo::new(sr))),
             FxType::Filter => Self::Filter(Box::new(FxFilterStereo::new(sr))),
             FxType::Phaser => Self::Phaser(Box::new(PhaserStereo::new(sr))),
             FxType::Diopser => Self::Diopser(Box::new(DiopserStereo::new(sr))),
@@ -92,7 +92,8 @@ impl ActiveFxEngine {
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         let sr = sample_rate.max(1_000.0);
         match self {
-            Self::Off | Self::JSatClipper(_) => {}
+            Self::Off => {}
+            Self::JSatClipper(e) => e.set_sample_rate(sr),
             Self::Ott(e) => e.set_sample_rate(sr),
             Self::Distortion(e) => e.set_sample_rate(sr),
             Self::Chorus(e) => e.set_sample_rate(sr),
@@ -148,7 +149,9 @@ impl ActiveFxEngine {
             Self::Chorus(e) => e.process(in_l, in_r, p, eq),
             Self::Delay(e) => e.process(in_l, in_r, p, eq, tempo_bpm),
             Self::Reverb(e) => e.process(in_l, in_r, p, eq),
-            Self::JSatClipper(e) => e.process(in_l, in_r, p, slot.clipper_pcm),
+            Self::JSatClipper(e) => {
+                e.process(in_l, in_r, p, slot.clipper_pcm, slot.clipper_dc_block)
+            }
             Self::Filter(e) => e.process(in_l, in_r, slot.filter_mode, slot.filter_slope, p, eq[0]),
             Self::Phaser(e) => e.process(in_l, in_r, p),
             Self::Diopser(e) => e.process(in_l, in_r, p, slot.diopser_stages as usize),
@@ -161,7 +164,9 @@ impl ActiveFxEngine {
                 slot.tube_res_dirty_lfo,
             ),
             Self::Utility(e) => e.process(in_l, in_r, p, slot.utility_inv_l, slot.utility_inv_r),
-            Self::Limiter(e) => e.process(in_l, in_r, p, eq, slot.limiter_true_peak),
+            Self::Limiter(e) => {
+                e.process(in_l, in_r, p, eq, slot.limiter_true_peak, slot.limiter_dc_block)
+            }
             Self::MultibandDist(e) => e.process(in_l, in_r, eff_bands, p),
             Self::Flanger(e) => e.process(in_l, in_r, p, eq),
         }

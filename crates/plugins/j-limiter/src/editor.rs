@@ -56,6 +56,9 @@ impl LimiterUnitParams<JLimiterParams> for StandaloneLimiterParams {
     fn true_peak<'a>(&self, p: &'a JLimiterParams) -> &'a BoolParam {
         &p.true_peak
     }
+    fn dc_block<'a>(&self, p: &'a JLimiterParams) -> &'a BoolParam {
+        &p.dc_block
+    }
     fn param<'a>(&self, p: &'a JLimiterParams, idx: usize) -> &'a FloatParam {
         match idx {
             0 => &p.gain,

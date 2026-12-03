@@ -17,7 +17,7 @@ pub const MAX_TAIL_VOICES: usize = 8;
 
 /// Sample-rate-invariant 1st-order high-pass DC blocker tuned to ~2.5 Hz in `f64` precision.
 #[derive(Debug, Clone, Copy)]
-struct DcBlocker {
+pub struct DcBlocker {
     r: f64,
     x_prev_l: f64,
     y_prev_l: f64,
@@ -26,7 +26,7 @@ struct DcBlocker {
 }
 
 impl DcBlocker {
-    fn new(sample_rate: f32) -> Self {
+    pub fn new(sample_rate: f32) -> Self {
         let mut s = Self {
             r: 0.999,
             x_prev_l: 0.0,
@@ -38,12 +38,12 @@ impl DcBlocker {
         s
     }
 
-    fn set_sample_rate(&mut self, sample_rate: f32) {
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
         let fs = (sample_rate as f64).max(1000.0);
         self.r = (1.0 - (2.0 * std::f64::consts::PI * 2.5) / fs).clamp(0.9, 0.99999);
     }
 
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.x_prev_l = 0.0;
         self.y_prev_l = 0.0;
         self.x_prev_r = 0.0;
@@ -51,7 +51,13 @@ impl DcBlocker {
     }
 
     #[inline]
-    fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+    pub fn is_settled(&self) -> bool {
+        self.x_prev_l.abs().max(self.x_prev_r.abs()) < 1e-7
+            && self.y_prev_l.abs().max(self.y_prev_r.abs()) < 1e-7
+    }
+
+    #[inline]
+    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
         let xl = if l.is_finite() { l as f64 } else { 0.0 };
         let xr = if r.is_finite() { r as f64 } else { 0.0 };
         let yl = xl - self.x_prev_l + self.r * self.y_prev_l;
