@@ -42,3 +42,6 @@ Use this skill when the user asks to plan/spec out an item from a milestone list
 5. **Hard Stop — Wait for Explicit Approval:**
    - Report the created/updated issue URL(s) and a concise summary of the spec.
    - **Stop immediately.** Do not create a feature branch, modify code, or begin implementation until the user explicitly tells you to proceed.
+
+6. **Post-Implementation Handoff (After Approval):**
+   - Once the user approves and implementation + verification (`check`, `bundle --all`, and `pluginchamber` gate) are complete on the feature branch, **always open a pull request** against `main` via `gh pr create` (linking `Closes #<id>`) rather than stopping at local commits.
